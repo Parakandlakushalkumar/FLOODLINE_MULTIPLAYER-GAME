@@ -1,0 +1,46 @@
+{
+  "name": "floodline-delta-dispatch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "FLOODLINE: DELTA DISPATCH — cooperative multiplayer flood-response strategy game for 2-8 players in the fictional delta city of Neralu.",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "playwright test",
+    "package": "node scripts/package-zip.mjs"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.14",
+    "@react-three/fiber": "^9.1.2",
+    "lucide-react": "^0.487.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.175.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "@netlify/functions": "^7.1.0",
+    "@playwright/test": "^1.51.1",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.175.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "eslint": "^9.24.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "typescript": "~5.8.2",
+    "typescript-eslint": "^8.29.1",
+    "vite": "^6.2.6",
+    "vitest": "^3.1.1"
+  }
+}

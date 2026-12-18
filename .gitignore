@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Builds and caches
+dist/
+dist-ssr/
+.vite/
+.netlify/
+.cache/
+*.tsbuildinfo
+
+# Local development store & temp artifacts
+.local-store/
+*.local
+*.log
+npm-debug.log*
+playwright-report/
+test-results/
+coverage/
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Generated release archives (keep outside source commits unless intended)
+*.zip
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
