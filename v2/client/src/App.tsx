@@ -29,8 +29,8 @@ export function App() {
 
   const [quality, setQuality] = useState<'low' | 'balanced' | 'high'>('balanced');
   const [rainEnabled, setRainEnabled] = useState(true);
-  const [loadMixamoFbx, setLoadMixamoFbx] = useState(false);
-  const [fbxStatus, setFbxStatus] = useState('');
+  const [cameraMode, setCameraMode] = useState<'chase' | 'overhead'>('chase');
+  const [assetStatus, setAssetStatus] = useState('');
 
   // Camera refs updated smoothly without triggering React re-renders
   const camYawRef = useRef(Math.PI / 2); // looking west from East Depot
@@ -335,10 +335,10 @@ export function App() {
         camYawRef={camYawRef}
         camPitchRef={camPitchRef}
         camDistRef={camDistRef}
+        cameraMode={cameraMode}
         quality={quality}
         rainEnabled={rainEnabled}
-        loadMixamoFbx={loadMixamoFbx}
-        onFbxProgress={setFbxStatus}
+        onAssetStatus={setAssetStatus}
       />
 
       {/* Top-Left: Mission Banner */}
@@ -359,7 +359,7 @@ export function App() {
                 : `${missionInfo.desc} · ${distanceToTarget}m`}
           </div>
         </div>
-        {fbxStatus && <div className="v2-pill" style={{ color: '#fde68a' }}>{fbxStatus}</div>}
+        {assetStatus && <div className="v2-pill" style={{ color: '#fde68a' }}>{assetStatus}</div>}
       </div>
 
       {/* Top-Center: Lobby Start / Finished Replay */}
@@ -397,10 +397,9 @@ export function App() {
           type="button"
           className="v2-btn"
           style={{ minHeight: 36, fontSize: '0.76rem', padding: '0 10px' }}
-          onClick={() => setLoadMixamoFbx((v) => !v)}
-          title="Load the local 112MB Mixamo FBX character + 6 animations from 3d-model-character/"
+          onClick={() => setCameraMode((m) => (m === 'chase' ? 'overhead' : 'chase'))}
         >
-          {loadMixamoFbx ? 'Mixamo FBX ON' : 'Load Mixamo FBX'}
+          Cam: {cameraMode === 'chase' ? 'Chase' : 'Overhead'}
         </button>
         <button
           type="button"

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { BUILDINGS } from '@v2shared/constants';
 import type { PlayerEntity, WorldSnapshot } from '@v2shared/types';
 import { createWorldTextures } from './textures';
 import { NeraluWorld } from './NeraluWorld';
@@ -14,16 +15,45 @@ interface GameSceneProps {
   camYawRef: React.MutableRefObject<number>;
   camPitchRef: React.MutableRefObject<number>;
   camDistRef: React.MutableRefObject<number>;
+  cameraMode: 'chase' | 'overhead';
   quality: 'low' | 'balanced' | 'high';
   rainEnabled: boolean;
-  loadMixamoFbx: boolean;
-  onFbxProgress: (msg: string) => void;
+  onAssetStatus: (msg: string) => void;
+}
+
+/**
+ * Simple fast segment-vs-AABB clip distance check so the chase camera pulls inward
+ * cleanly instead of clipping inside buildings.
+ */
+function clampCameraAgainstBuildings(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): number {
+  let maxT = 1.0;
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  const steps = 10;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const px = fromX + dx * t;
+    const pz = fromZ + dz * t;
+    for (const b of BUILDINGS) {
+      if (Math.abs(px - b.x) < b.w / 2 + 0.5 && Math.abs(pz - b.z) < b.d / 2 + 0.5) {
+        maxT = Math.max(0.28, (i - 1) / steps);
+        return maxT;
+      }
+    }
+  }
+  return maxT;
 }
 
 function ChaseCamera({
   target,
   inVehicle,
   vehicleId,
+  cameraMode,
   camYawRef,
   camPitchRef,
   camDistRef,
@@ -31,6 +61,7 @@ function ChaseCamera({
   target: PlayerEntity | undefined;
   inVehicle: boolean;
   vehicleId: 'boat' | 'truck' | null;
+  cameraMode: 'chase' | 'overhead';
   camYawRef: React.MutableRefObject<number>;
   camPitchRef: React.MutableRefObject<number>;
   camDistRef: React.MutableRefObject<number>;
@@ -42,20 +73,28 @@ function ChaseCamera({
   useFrame((_, delta) => {
     if (!target) return;
     const dt = Math.min(delta, 0.05);
-    const baseDist = inVehicle ? (vehicleId === 'boat' ? 11.5 : 10.2) : camDistRef.current;
-    const pitch = camPitchRef.current;
-    const yaw = camYawRef.current;
 
-    const heightOffset = inVehicle ? (vehicleId === 'boat' ? 4.4 : 3.8) : 2.1 + Math.sin(pitch) * baseDist * 0.65;
-    const horiz = Math.cos(pitch) * baseDist;
-    const desiredPos = new THREE.Vector3(
-      target.x + Math.sin(yaw) * horiz,
-      Math.max(1.4, target.y + heightOffset),
-      target.z + Math.cos(yaw) * horiz,
-    );
-    const desiredLook = new THREE.Vector3(target.x, target.y + (inVehicle ? 1.2 : 1.45), target.z);
+    let desiredPos: THREE.Vector3;
+    if (cameraMode === 'overhead') {
+      desiredPos = new THREE.Vector3(target.x + 2, 18.5, target.z + 13.5);
+    } else {
+      const baseDist = inVehicle ? (vehicleId === 'boat' ? 11.5 : 10.2) : camDistRef.current;
+      const pitch = camPitchRef.current;
+      const yaw = camYawRef.current;
+      const heightOffset = inVehicle ? (vehicleId === 'boat' ? 4.4 : 3.8) : 2.0 + Math.sin(pitch) * baseDist * 0.65;
+      const horiz = Math.cos(pitch) * baseDist;
+      const rawX = target.x + Math.sin(yaw) * horiz;
+      const rawZ = target.z + Math.cos(yaw) * horiz;
+      const safeT = clampCameraAgainstBuildings(target.x, target.z, rawX, rawZ);
+      desiredPos = new THREE.Vector3(
+        target.x + (rawX - target.x) * safeT,
+        Math.max(1.4, target.y + heightOffset),
+        target.z + (rawZ - target.z) * safeT,
+      );
+    }
 
-    const k = Math.min(1, dt * 8.5);
+    const desiredLook = new THREE.Vector3(target.x, target.y + (inVehicle ? 1.2 : 1.38), target.z);
+    const k = Math.min(1, dt * 9.0);
     smoothPos.current.lerp(desiredPos, k);
     smoothLook.current.lerp(desiredLook, k);
 
@@ -66,31 +105,23 @@ function ChaseCamera({
   return null;
 }
 
-function SceneContents({
-  snapshot,
-  selfId,
-  camYawRef,
-  camPitchRef,
-  camDistRef,
-  rainEnabled,
-  loadMixamoFbx,
-  onFbxProgress,
-}: Omit<GameSceneProps, 'quality'>) {
+function SceneContents(props: Omit<GameSceneProps, 'quality'>) {
   const textures = useMemo(() => createWorldTextures(), []);
   useEffect(() => () => textures.dispose(), [textures]);
 
-  const selfPlayer = snapshot.players.find((p) => p.id === selfId);
+  const selfPlayer = props.snapshot.players.find((p) => p.id === props.selfId);
 
   return (
     <>
-      <color attach="background" args={['#0d1e2e']} />
-      <fog attach="fog" args={['#0d1e2e', 34, 145]} />
+      <color attach="background" args={['#132638']} />
+      <fog attach="fog" args={['#132638', 42, 155]} />
 
-      <hemisphereLight args={['#93c5fd', '#1e293b', 0.95]} />
+      {/* Grounded monsoon-dusk lighting with strong readability */}
+      <hemisphereLight args={['#bae6fd', '#243445', 1.35]} />
       <directionalLight
         position={[38, 52, -26]}
-        intensity={1.55}
-        color="#e0f2fe"
+        intensity={1.75}
+        color="#f0f9ff"
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
@@ -99,29 +130,29 @@ function SceneContents({
         shadow-camera-top={65}
         shadow-camera-bottom={-65}
       />
-      <directionalLight position={[-42, 22, 34]} intensity={0.45} color="#38bdf8" />
+      <directionalLight position={[-42, 22, 34]} intensity={0.65} color="#7dd3fc" />
 
       <ChaseCamera
         target={selfPlayer}
         inVehicle={Boolean(selfPlayer?.vehicleId)}
         vehicleId={selfPlayer?.vehicleId ?? null}
-        camYawRef={camYawRef}
-        camPitchRef={camPitchRef}
-        camDistRef={camDistRef}
+        cameraMode={props.cameraMode}
+        camYawRef={props.camYawRef}
+        camPitchRef={props.camPitchRef}
+        camDistRef={props.camDistRef}
       />
 
-      <NeraluWorld textures={textures} floodRoadLevel={snapshot.floodRoadLevel} rainEnabled={rainEnabled} />
-      <RescueBoat boat={snapshot.vehicles.boat} />
-      <UtilityTruck truck={snapshot.vehicles.truck} />
-      <Interactables snapshot={snapshot} />
+      <NeraluWorld textures={textures} floodRoadLevel={props.snapshot.floodRoadLevel} rainEnabled={props.rainEnabled} />
+      <RescueBoat boat={props.snapshot.vehicles.boat} />
+      <UtilityTruck truck={props.snapshot.vehicles.truck} />
+      <Interactables snapshot={props.snapshot} />
 
-      {snapshot.players.map((p) => (
+      {props.snapshot.players.map((p) => (
         <ResponderRig
           key={p.id}
           player={p}
-          isSelf={p.id === selfId}
-          loadMixamoFbx={loadMixamoFbx}
-          onFbxProgress={onFbxProgress}
+          isSelf={p.id === props.selfId}
+          onAssetStatus={props.onAssetStatus}
         />
       ))}
     </>
@@ -145,9 +176,9 @@ export function GameScene(props: GameSceneProps) {
         camYawRef={props.camYawRef}
         camPitchRef={props.camPitchRef}
         camDistRef={props.camDistRef}
+        cameraMode={props.cameraMode}
         rainEnabled={props.rainEnabled}
-        loadMixamoFbx={props.loadMixamoFbx}
-        onFbxProgress={props.onFbxProgress}
+        onAssetStatus={props.onAssetStatus}
       />
     </Canvas>
   );

@@ -1,10 +1,11 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ANCHORS } from '@v2shared/constants';
 import type { WorldSnapshot } from '@v2shared/types';
 
-function WaypointBeacon({ x, z, color, label }: { x: number; z: number; color: string; label?: string }) {
+function WaypointBeacon({ x, z, color }: { x: number; z: number; color: string }) {
   const ringRef = useRef<THREE.Mesh | null>(null);
   const beamRef = useRef<THREE.Mesh | null>(null);
 
@@ -20,7 +21,7 @@ function WaypointBeacon({ x, z, color, label }: { x: number; z: number; color: s
   });
 
   return (
-    <group position={[x, 0.08, z]} name={label}>
+    <group position={[x, 0.08, z]}>
       <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[1.15, 1.48, 28]} />
         <meshBasicMaterial color={color} transparent opacity={0.85} side={THREE.DoubleSide} />
@@ -34,15 +35,37 @@ function WaypointBeacon({ x, z, color, label }: { x: number; z: number; color: s
 }
 
 export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
-  const pumpRotorRef = useRef<THREE.Mesh | null>(null);
+  const pumpRef = useRef<THREE.Group | null>(null);
+  const [pumpGlb, setPumpGlb] = useState<THREE.Group | null>(null);
 
-  useFrame((_, delta) => {
-    if (pumpRotorRef.current && snapshot.pumpActivated) {
-      pumpRotorRef.current.rotation.z += Math.min(delta, 0.05) * 9;
+  useEffect(() => {
+    let alive = true;
+    new GLTFLoader().loadAsync('/assets/models/pump_station.glb').then((gltf) => {
+      if (!alive) return;
+      const root = gltf.scene;
+      const box = new THREE.Box3().setFromObject(root);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      root.position.set(-center.x, -box.min.y, -center.z);
+      root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      setPumpGlb(root);
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useFrame((state) => {
+    if (pumpRef.current && snapshot.pumpActivated) {
+      pumpRef.current.position.y = Math.sin(state.clock.getElapsedTime() * 42) * 0.014;
     }
   });
 
-  // Determine single active objective beacon for clarity (Section 02)
   let beacon: { x: number; z: number; color: string } | null = null;
   if (snapshot.missionIndex === 0 && !snapshot.pumpActivated) {
     beacon = { x: ANCHORS.pumpStation.x, z: ANCHORS.pumpStation.z, color: '#38bdf8' };
@@ -65,35 +88,10 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
 
   return (
     <group>
-      {/* 1. Portable Pump Station */}
+      {/* 1. Blender-authored Pump Station */}
       <group position={[ANCHORS.pumpStation.x, 0, ANCHORS.pumpStation.z]}>
-        {/* Concrete curb pad */}
-        <mesh position={[0, 0.12, 0]} receiveShadow castShadow>
-          <boxGeometry args={[2.6, 0.24, 2.2]} />
-          <meshStandardMaterial color="#64748b" roughness={0.85} />
-        </mesh>
-        {/* Main yellow/amber generator-pump housing */}
-        <mesh position={[0, 0.72, 0]} castShadow>
-          <boxGeometry args={[1.65, 0.96, 1.05]} />
-          <meshStandardMaterial color="#d97706" roughness={0.42} metalness={0.3} />
-        </mesh>
-        {/* Protective steel frame bars */}
-        <mesh position={[0, 1.24, 0]}>
-          <boxGeometry args={[1.76, 0.08, 1.15]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.65} roughness={0.4} />
-        </mesh>
-        {/* Valve wheel */}
-        <mesh ref={pumpRotorRef} position={[0, 0.75, 0.58]}>
-          <torusGeometry args={[0.26, 0.045, 8, 18]} />
-          <meshStandardMaterial color={snapshot.pumpActivated ? '#34d399' : '#f43f5e'} roughness={0.4} metalness={0.4} />
-        </mesh>
-        {/* Intake hose stretching into flooded Canal Road */}
-        <mesh position={[-2.2, 0.22, 0.2]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.14, 0.14, 3.2, 10]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.78} />
-        </mesh>
-        {/* Status beacon light */}
-        <mesh position={[0.55, 1.4, 0]}>
+        <group ref={pumpRef}>{pumpGlb && <primitive object={pumpGlb} />}</group>
+        <mesh position={[0.5, 1.55, 0]}>
           <sphereGeometry args={[0.14, 12, 12]} />
           <meshStandardMaterial
             color={snapshot.pumpActivated ? '#34d399' : '#fbbf24'}
@@ -102,14 +100,14 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
           />
         </mesh>
         <pointLight
-          position={[0.55, 1.8, 0]}
-          intensity={snapshot.pumpActivated ? 4 : 2.5}
-          distance={8}
+          position={[0.5, 1.9, 0]}
+          intensity={snapshot.pumpActivated ? 8 : 5}
+          distance={12}
           color={snapshot.pumpActivated ? '#34d399' : '#fbbf24'}
         />
       </group>
 
-      {/* 2. Breaker Cabinet (Shelter Lights Repair) */}
+      {/* 2. Breaker Cabinet */}
       <group position={[ANCHORS.breakerCabinet.x, 0, ANCHORS.breakerCabinet.z]}>
         <mesh position={[0, 0.1, 0]} receiveShadow>
           <boxGeometry args={[1.6, 0.2, 1.2]} />
@@ -129,21 +127,21 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
         </mesh>
         <pointLight
           position={[0, 2.1, 0.6]}
-          intensity={snapshot.breakerRepaired ? 5 : 2.4}
-          distance={10}
+          intensity={snapshot.breakerRepaired ? 8 : 4}
+          distance={12}
           color={snapshot.breakerRepaired ? '#34d399' : '#fb7185'}
         />
       </group>
 
-      {/* Shelter Floodlights (activated when breaker is repaired!) */}
+      {/* Shelter Floodlights */}
       <pointLight
         position={[24, 6.2, 22]}
-        intensity={snapshot.breakerRepaired ? 28 : 5}
-        distance={26}
+        intensity={snapshot.breakerRepaired ? 36 : 8}
+        distance={30}
         color="#fef3c7"
       />
 
-      {/* Shelter Drop-off Mat */}
+      {/* Shelter Drop-off Pad */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[ANCHORS.shelterDropoff.x, 0.04, ANCHORS.shelterDropoff.z]}>
         <planeGeometry args={[5.2, 4.2]} />
         <meshStandardMaterial color="#0f766e" roughness={0.85} transparent opacity={0.62} />
@@ -151,13 +149,13 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
 
       {/* 3. Supply Crates */}
       {snapshot.crates.map((c) => (
-        <group key={c.id} position={[c.x, c.y + 0.36, c.z]}>
+        <group key={c.id} position={[c.x, c.y + 0.34, c.z]}>
           <mesh castShadow receiveShadow>
-            <boxGeometry args={[0.85, 0.68, 0.72]} />
+            <boxGeometry args={[0.84, 0.66, 0.72]} />
             <meshStandardMaterial color="#b45309" roughness={0.72} />
           </mesh>
           <mesh position={[0, 0, 0]}>
-            <boxGeometry args={[0.88, 0.14, 0.75]} />
+            <boxGeometry args={[0.87, 0.14, 0.75]} />
             <meshStandardMaterial color="#fde68a" roughness={0.5} />
           </mesh>
           <mesh position={[0, 0.35, 0]}>
@@ -167,10 +165,9 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
         </group>
       ))}
 
-      {/* 4. Fictional Civilian NPC (Meera) waiting safely or rescued at Shelter */}
+      {/* 4. Civilian NPC (Meera) */}
       {snapshot.civilianState !== 'in_boat' && (
         <group position={[snapshot.civilianX, 0, snapshot.civilianZ]}>
-          {/* Grounded adult civilian silhouette with safe warm teal/amber shawl */}
           <mesh position={[0, 0.42, 0]} castShadow>
             <cylinderGeometry args={[0.18, 0.24, 0.84, 12]} />
             <meshStandardMaterial color="#334155" roughness={0.8} />
@@ -183,14 +180,12 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
             <sphereGeometry args={[0.17, 14, 14]} />
             <meshStandardMaterial color="#c08b6a" roughness={0.68} />
           </mesh>
-          {/* Warm rescue lantern next to waiting spot */}
           {snapshot.civilianState === 'waiting' && (
-            <pointLight position={[0.6, 1.8, 0]} intensity={7} distance={12} color="#fde68a" />
+            <pointLight position={[0.6, 1.8, 0]} intensity={10} distance={14} color="#fde68a" />
           )}
         </group>
       )}
 
-      {/* Single Primary Mission Waypoint Beacon */}
       {beacon && <WaypointBeacon x={beacon.x} z={beacon.z} color={beacon.color} />}
     </group>
   );

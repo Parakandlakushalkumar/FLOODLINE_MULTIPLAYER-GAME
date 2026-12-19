@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   ANCHORS,
   BRIDGE_ZONE,
@@ -10,111 +11,95 @@ import {
 } from '@v2shared/constants';
 import type { WorldTextures } from './textures';
 
-function LayeredBuilding({
+function useGlbTemplate(url: string): THREE.Group | null {
+  const [template, setTemplate] = useState<THREE.Group | null>(null);
+  useEffect(() => {
+    let alive = true;
+    new GLTFLoader().loadAsync(url).then((gltf) => {
+      if (!alive) return;
+      const root = gltf.scene;
+      root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      setTemplate(root);
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+  return template;
+}
+
+function BlenderBuildingInstance({
   b,
-  textures,
+  houseTemplate,
+  aptTemplate,
 }: {
   b: BuildingCollider;
-  textures: WorldTextures;
+  houseTemplate: THREE.Group | null;
+  aptTemplate: THREE.Group | null;
 }) {
-  const wallTex =
-    b.style === 'house_terracotta'
-      ? textures.plasterTerracotta
-      : b.style === 'house_teal' || b.style === 'shelter'
-        ? textures.plasterTeal
-        : textures.plasterConcrete;
-
-  const trimColor =
-    b.style === 'depot'
-      ? '#0f766e'
-      : b.style === 'shelter'
-        ? '#0d9488'
-        : b.style === 'clinic'
-          ? '#cbd5e1'
-          : b.style === 'utility'
-            ? '#d97706'
-            : '#334155';
-
-  const floorH = b.h / Math.max(1, b.floors);
+  const source = b.floors >= 3 || b.style === 'depot' || b.style === 'shelter' ? aptTemplate : houseTemplate;
+  const cloned = useMemo(() => {
+    if (!source) return null;
+    const obj = source.clone(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const sx = b.w / Math.max(0.1, size.x);
+    const sy = b.h / Math.max(0.1, size.y);
+    const sz = b.d / Math.max(0.1, size.z);
+    obj.scale.set(sx, sy, sz);
+    obj.position.set(-center.x * sx, -box.min.y * sy, -center.z * sz);
+    return obj;
+  }, [source, b.w, b.h, b.d]);
 
   return (
     <group position={[b.x, 0, b.z]}>
-      {/* Ground concrete plinth */}
-      <mesh position={[0, 0.18, 0]} receiveShadow>
-        <boxGeometry args={[b.w + 0.8, 0.36, b.d + 0.8]} />
-        <meshStandardMaterial color="#475569" roughness={0.9} />
+      {cloned ? (
+        <primitive object={cloned} />
+      ) : (
+        <mesh position={[0, b.h / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[b.w, b.h, b.d]} />
+          <meshStandardMaterial color="#475569" roughness={0.85} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+function CoastalTree({ x, z, variant }: { x: number; z: number; variant: number }) {
+  return (
+    <group position={[x, 0, z]}>
+      {/* Slightly curved segmented trunk */}
+      <mesh position={[0, 1.35, 0]} rotation={[0.04 * (variant % 2 ? 1 : -1), 0, 0.05]} castShadow>
+        <cylinderGeometry args={[0.16, 0.28, 2.75, 8]} />
+        <meshStandardMaterial color="#4d3b2c" roughness={0.92} />
       </mesh>
-      {/* Main plastered building mass */}
-      <mesh position={[0, b.h / 2 + 0.15, 0]} castShadow receiveShadow>
-        <boxGeometry args={[b.w, b.h, b.d]} />
-        <meshStandardMaterial map={wallTex} roughness={0.82} metalness={0.04} />
-      </mesh>
-      {/* Roof parapet overhang */}
-      <mesh position={[0, b.h + 0.36, 0]} castShadow>
-        <boxGeometry args={[b.w + 0.48, 0.42, b.d + 0.48]} />
-        <meshStandardMaterial color={trimColor} roughness={0.62} metalness={0.18} />
-      </mesh>
-      {/* Rooftop stairhead + cylindrical coastal water tank */}
-      <mesh position={[-b.w * 0.24, b.h + 1.15, -b.d * 0.15]} castShadow>
-        <boxGeometry args={[2.5, 1.8, 2.2]} />
-        <meshStandardMaterial map={wallTex} roughness={0.85} />
-      </mesh>
-      <mesh position={[b.w * 0.24, b.h + 1.15, b.d * 0.18]} castShadow>
-        <cylinderGeometry args={[0.72, 0.72, 1.45, 12]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.55} />
-      </mesh>
-      {/* Floor ledges, balconies & recessed illuminated windows */}
-      {Array.from({ length: b.floors }).map((_, fl) => {
-        const wy = 0.25 + (fl + 0.55) * floorH;
-        const winCount = Math.max(2, Math.floor(b.w / 3.8));
-        return (
-          <group key={fl}>
-            {/* Concrete cornice ledge */}
-            <mesh position={[0, 0.25 + (fl + 1) * floorH - 0.12, 0]}>
-              <boxGeometry args={[b.w + 0.32, 0.16, b.d + 0.32]} />
-              <meshStandardMaterial color="#475569" roughness={0.78} />
-            </mesh>
-            {/* Front/back balcony & windows */}
-            {Array.from({ length: winCount }).map((__, wi) => {
-              const wx = -b.w * 0.34 + (wi * b.w * 0.68) / Math.max(1, winCount - 1);
-              return (
-                <group key={wi}>
-                  <mesh position={[wx, wy, b.d / 2 + 0.04]}>
-                    <planeGeometry args={[1.35, 1.35]} />
-                    <meshStandardMaterial
-                      map={textures.windowMap}
-                      emissive="#fde68a"
-                      emissiveIntensity={fl === 0 && (wi + fl) % 2 === 0 ? 0.35 : 0.14}
-                      roughness={0.22}
-                    />
-                  </mesh>
-                  <mesh position={[wx, wy, -b.d / 2 - 0.04]} rotation={[0, Math.PI, 0]}>
-                    <planeGeometry args={[1.35, 1.35]} />
-                    <meshStandardMaterial
-                      map={textures.windowMap}
-                      emissive="#fde68a"
-                      emissiveIntensity={0.18}
-                      roughness={0.22}
-                    />
-                  </mesh>
-                </group>
-              );
-            })}
-            {/* Awning / balcony slab on upper residential floors */}
-            {fl > 0 && b.style !== 'depot' && (
-              <mesh position={[0, wy - 0.72, b.d / 2 + 0.52]}>
-                <boxGeometry args={[b.w * 0.68, 0.14, 1.05]} />
-                <meshStandardMaterial color="#334155" roughness={0.75} />
-              </mesh>
-            )}
-          </group>
-        );
-      })}
-      {/* Ground floor shopfront / shelter awning */}
-      <mesh position={[0, 2.75, b.d / 2 + 0.72]} rotation={[0.18, 0, 0]} castShadow>
-        <boxGeometry args={[b.w * 0.62, 0.1, 1.45]} />
-        <meshStandardMaterial color={trimColor} roughness={0.58} />
-      </mesh>
+      {/* Multi-cluster layered coastal canopy (no lollipop spheres!) */}
+      <group position={[0.12, 3.1, 0]}>
+        <mesh position={[0, 0.5, 0]} castShadow>
+          <icosahedronGeometry args={[1.15, 0]} />
+          <meshStandardMaterial color="#1f4f42" roughness={0.86} />
+        </mesh>
+        <mesh position={[-0.75, 0.15, 0.45]} castShadow>
+          <icosahedronGeometry args={[0.82, 0]} />
+          <meshStandardMaterial color="#245d4a" roughness={0.88} />
+        </mesh>
+        <mesh position={[0.72, 0.18, -0.35]} castShadow>
+          <icosahedronGeometry args={[0.78, 0]} />
+          <meshStandardMaterial color="#1b463b" roughness={0.88} />
+        </mesh>
+        <mesh position={[0.15, 0.2, 0.85]} castShadow>
+          <icosahedronGeometry args={[0.7, 0]} />
+          <meshStandardMaterial color="#28634d" roughness={0.86} />
+        </mesh>
+      </group>
     </group>
   );
 }
@@ -123,16 +108,16 @@ function StreetLamp({ x, z }: { x: number; z: number }) {
   return (
     <group position={[x, 0, z]}>
       <mesh position={[0, 2.6, 0]} castShadow>
-        <cylinderGeometry args={[0.07, 0.1, 5.2, 8]} />
-        <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.4} />
+        <cylinderGeometry args={[0.065, 0.095, 5.2, 8]} />
+        <meshStandardMaterial color="#334155" metalness={0.62} roughness={0.38} />
       </mesh>
       <mesh position={[0, 5.25, 0.45]}>
-        <boxGeometry args={[0.28, 0.14, 0.95]} />
+        <boxGeometry args={[0.28, 0.12, 0.95]} />
         <meshStandardMaterial color="#475569" metalness={0.5} />
       </mesh>
-      <mesh position={[0, 5.15, 0.75]}>
-        <boxGeometry args={[0.24, 0.08, 0.42]} />
-        <meshStandardMaterial color="#fef9c3" emissive="#fde68a" emissiveIntensity={1.6} />
+      <mesh position={[0, 5.15, 0.78]}>
+        <boxGeometry args={[0.24, 0.08, 0.44]} />
+        <meshStandardMaterial color="#fef9c3" emissive="#fde68a" emissiveIntensity={2.0} />
       </mesh>
     </group>
   );
@@ -140,7 +125,7 @@ function StreetLamp({ x, z }: { x: number; z: number }) {
 
 function MonsoonRain({ enabled }: { enabled: boolean }) {
   const ref = useRef<THREE.Points | null>(null);
-  const count = 900;
+  const count = 850;
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -170,7 +155,7 @@ function MonsoonRain({ enabled }: { enabled: boolean }) {
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
-      <pointsMaterial color="#bae6fd" size={0.14} transparent opacity={0.34} depthWrite={false} />
+      <pointsMaterial color="#bae6fd" size={0.13} transparent opacity={0.32} depthWrite={false} />
     </points>
   );
 }
@@ -184,8 +169,8 @@ export function NeraluWorld({
   floodRoadLevel: number;
   rainEnabled: boolean;
 }) {
-  const canalMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const floodMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const houseTemplate = useGlbTemplate('/assets/models/coastal_house.glb');
+  const aptTemplate = useGlbTemplate('/assets/models/coastal_apartment.glb');
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -194,12 +179,6 @@ export function NeraluWorld({
     textures.waterNormalB.offset.x -= dt * 0.06;
     textures.waterNormalB.offset.y += dt * 0.1;
   });
-
-  useEffect(() => {
-    if (canalMatRef.current) {
-      canalMatRef.current.needsUpdate = true;
-    }
-  }, [textures]);
 
   const lamps: Array<[number, number]> = [
     [16, -22], [28, -22], [16, -12], [16, 12], [28, 18], [40, 18],
@@ -218,68 +197,64 @@ export function NeraluWorld({
 
   return (
     <group>
-      {/* Distant 300x300m coastal horizon ground */}
+      {/* Distant 300x300m coastal ground */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.55, 0]} receiveShadow>
         <planeGeometry args={[300, 300]} />
-        <meshStandardMaterial color="#13222e" roughness={0.95} />
+        <meshStandardMaterial color="#182836" roughness={0.94} />
       </mesh>
 
-      {/* Main wet asphalt neighborhood slab */}
+      {/* Main wet asphalt neighborhood */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[18, 0, 0]} receiveShadow>
         <planeGeometry args={[84, 134]} />
         <meshStandardMaterial
           map={textures.asphaltMap}
           roughnessMap={textures.asphaltRoughness}
-          roughness={0.52}
-          metalness={0.18}
+          roughness={0.68}
+          metalness={0.14}
         />
       </mesh>
-      {/* West embankment strip */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-63, 0, 0]} receiveShadow>
         <planeGeometry args={[16, 134]} />
-        <meshStandardMaterial map={textures.asphaltMap} roughness={0.72} />
+        <meshStandardMaterial map={textures.asphaltMap} roughness={0.78} />
       </mesh>
 
-      {/* Road lane markings & crosswalks */}
+      {/* Road markings & crosswalk */}
       {[-36, -20, -4, 12, 28, 44].map((x) => (
         <mesh key={`lane-${x}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.025, -26]}>
           <planeGeometry args={[3.4, 0.25]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.6} transparent opacity={0.68} />
+          <meshStandardMaterial color="#e2e8f0" roughness={0.6} transparent opacity={0.7} />
         </mesh>
       ))}
-      {/* Crosswalk near East Depot */}
       {[-28, -26.8, -25.6, -24.4, -23.2].map((z) => (
         <mesh key={`cw-${z}`} rotation={[-Math.PI / 2, 0, 0]} position={[14, 0.03, z]}>
           <planeGeometry args={[2.2, 0.52]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.65} transparent opacity={0.72} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.65} transparent opacity={0.75} />
         </mesh>
       ))}
 
-      {/* West Canal Deep Water */}
+      {/* West Canal & Shelter Slipway */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-39, -0.35, 0]} receiveShadow>
         <planeGeometry args={[34, 132]} />
         <meshStandardMaterial
-          ref={canalMatRef}
-          color="#0e4a5c"
+          color="#0e5063"
           normalMap={textures.waterNormalA}
           normalScale={new THREE.Vector2(0.55, 0.55)}
-          roughness={0.18}
+          roughness={0.2}
           metalness={0.42}
         />
       </mesh>
-      {/* Shelter Slipway Canal */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-8, -0.35, 28]} receiveShadow>
         <planeGeometry args={[34, 12.2]} />
         <meshStandardMaterial
-          color="#0e4a5c"
+          color="#0e5063"
           normalMap={textures.waterNormalB}
           normalScale={new THREE.Vector2(0.5, 0.5)}
-          roughness={0.18}
+          roughness={0.2}
           metalness={0.4}
         />
       </mesh>
 
-      {/* Wooden / concrete docks */}
+      {/* Boat Launch / Pickup / Shelter Docks */}
       {[ANCHORS.boatLaunchDock, ANCHORS.civilianPickupDock, ANCHORS.shelterBoatDock].map((dock, idx) => (
         <mesh key={idx} position={[dock.x, 0.12, dock.z]} castShadow receiveShadow>
           <boxGeometry args={[4.8, 0.34, 6.2]} />
@@ -301,7 +276,6 @@ export function NeraluWorld({
           <boxGeometry args={[bridgeW, 0.85, 0.32]} />
           <meshStandardMaterial color="#475569" roughness={0.72} />
         </mesh>
-        {/* Bridge pillars */}
         {[-10, 0, 10].map((px) => (
           <mesh key={px} position={[px, -0.45, 0]}>
             <cylinderGeometry args={[0.7, 0.85, 1.9, 10]} />
@@ -310,7 +284,7 @@ export function NeraluWorld({
         ))}
       </group>
 
-      {/* Authoritative Flooded Canal Road Water Plane (height smoothly follows server!) */}
+      {/* Authoritative Flooded Canal Road Water Plane */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[
@@ -322,42 +296,29 @@ export function NeraluWorld({
       >
         <planeGeometry args={[floodW, floodD]} />
         <meshStandardMaterial
-          ref={floodMatRef}
-          color="#165a6b"
+          color="#166073"
           normalMap={textures.waterNormalA}
           normalScale={new THREE.Vector2(0.45, 0.45)}
-          roughness={0.16}
+          roughness={0.18}
           metalness={0.35}
           transparent
           opacity={Math.min(0.84, 0.25 + floodRoadLevel * 0.9)}
         />
       </mesh>
 
-      {/* Detailed Layered Buildings */}
+      {/* Blender-authored GLB Modular Buildings */}
       {BUILDINGS.map((b) => (
-        <LayeredBuilding key={b.id} b={b} textures={textures} />
+        <BlenderBuildingInstance key={b.id} b={b} houseTemplate={houseTemplate} aptTemplate={aptTemplate} />
       ))}
 
-      {/* Street Lamps */}
       {lamps.map(([x, z], i) => (
         <StreetLamp key={i} x={x} z={z} />
       ))}
-
-      {/* Trees */}
       {trees.map(([x, z], i) => (
-        <group key={i} position={[x, 0, z]}>
-          <mesh position={[0, 1.35, 0]} castShadow>
-            <cylinderGeometry args={[0.2, 0.3, 2.7, 7]} />
-            <meshStandardMaterial color="#4a3728" roughness={0.92} />
-          </mesh>
-          <mesh position={[0, 3.6, 0]} castShadow>
-            <dodecahedronGeometry args={[1.65, 1]} />
-            <meshStandardMaterial color={i % 2 === 0 ? '#1f4e45' : '#265947'} roughness={0.86} />
-          </mesh>
-        </group>
+        <CoastalTree key={i} x={x} z={z} variant={i} />
       ))}
 
-      {/* Traffic Cones warning along the flooded Canal Road edge */}
+      {/* Traffic Cones */}
       {[-10, -4, 2, 8].map((z) => (
         <group key={`cone-${z}`} position={[10.4, 0, z]}>
           <mesh position={[0, 0.35, 0]} castShadow>
@@ -371,7 +332,7 @@ export function NeraluWorld({
         </group>
       ))}
 
-      {/* Distant coastal skyline silhouettes for scale */}
+      {/* Distant coastal skyline */}
       {[
         [-105, -75, 22, 34, 18], [-78, -95, 26, 24, 20], [-20, -108, 30, 42, 22],
         [40, -102, 28, 30, 20], [95, -80, 22, 38, 22], [108, 10, 20, 28, 32],
@@ -379,7 +340,7 @@ export function NeraluWorld({
       ].map(([x, z, w, h, d], i) => (
         <mesh key={`sky-${i}`} position={[x!, h! / 2 - 0.5, z!]}>
           <boxGeometry args={[w!, h!, d!]} />
-          <meshStandardMaterial color="#0d1b2a" roughness={0.95} />
+          <meshStandardMaterial color="#0f2030" roughness={0.95} />
         </mesh>
       ))}
 
