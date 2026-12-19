@@ -1,0 +1,36 @@
+{
+  "name": "floodline-v2-neralu-rescue",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "FLOODLINE V2 — Neralu: Rescue Operations (Third-person cooperative 3D flood-response vertical slice)",
+  "scripts": {
+    "dev:server": "tsx server/index.ts",
+    "dev:client": "vite --port 5174",
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "build:client": "vite build",
+    "typecheck": "tsc --noEmit",
+    "start:server": "tsx server/index.ts"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^9.1.2",
+    "lucide-react": "^0.487.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.175.0",
+    "ws": "^8.18.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.175.0",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.6"
+  }
+}

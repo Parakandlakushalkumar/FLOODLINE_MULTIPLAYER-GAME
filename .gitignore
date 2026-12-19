@@ -28,6 +28,12 @@ coverage/
 # Generated release archives (keep outside source commits unless intended)
 *.zip
 
+# Large raw local FBX source assets (>100MB exceeds GitHub limit without LFS)
+3d-model-character/
+v2/node_modules/
+v2/dist/
+v2/.local-assets/
+
 # OS & editor files
 .DS_Store
 Thumbs.db
