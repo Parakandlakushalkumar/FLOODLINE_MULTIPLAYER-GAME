@@ -16,10 +16,11 @@ export const SPEED_SPRINT = 6.2;
 export const SPEED_WADE = 1.5;
 export const SPEED_CARRY = 2.1;
 
-export const BOAT_MAX_SPEED = 8.5;
-export const BOAT_ACCEL = 3.6;
-export const TRUCK_MAX_SPEED = 11.5;
-export const TRUCK_ACCEL = 4.2;
+export const BOAT_MAX_SPEED = 9.2;
+export const BOAT_ACCEL = 4.2;
+export const TRUCK_MAX_SPEED = 12.5;
+export const TRUCK_ACCEL = 5.4;
+export const TRUCK_BRAKE_DECEL = 11.0;
 
 export const INTERACT_RADIUS = 3.0;
 export const VEHICLE_ENTER_RADIUS = 4.2;
@@ -94,8 +95,8 @@ export const ANCHORS = {
   ],
   shelterDropoff: { x: 24.0, z: 22.0 },
   boatLaunchDock: { x: -20.0, z: -14.0 },
-  boatSpawn: { x: -26.5, z: -14.0, yaw: Math.PI }, // faces +Z toward civilian pickup
-  truckSpawn: { x: 31.0, z: -21.0, yaw: -Math.PI / 2 }, // faces -X toward flooded road
+  boatSpawn: { x: -26.5, z: -14.0, yaw: 0 }, // +Z forward faces south toward civilian pickup
+  truckSpawn: { x: 31.0, z: -21.0, yaw: -Math.PI / 2 }, // +Z forward rotated -90° faces -X toward flooded road
   civilianPickupDock: { x: -26.0, z: 42.0 },
   civilianWaitPos: { x: -20.5, z: 44.0 },
   shelterBoatDock: { x: 9.5, z: 28.0 },

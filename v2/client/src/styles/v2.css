@@ -132,7 +132,7 @@ button, input, select {
 
 .v2-hud-tc {
   position: fixed;
-  top: 12px;
+  top: 66px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 20;
@@ -332,4 +332,53 @@ button, input, select {
   color: #f8fafc;
   white-space: nowrap;
   pointer-events: none;
+}
+
+.v2-speedo {
+  position: fixed;
+  bottom: 152px;
+  right: 12px;
+  z-index: 21;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(7, 15, 27, 0.84);
+  border: 1px solid rgba(45, 212, 191, 0.45);
+  text-align: right;
+  pointer-events: none;
+}
+
+.v2-fallback-wrap {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: linear-gradient(180deg, #071423 0%, #050d17 100%);
+  z-index: 10;
+}
+
+.v2-fallback-card {
+  width: min(760px, 100%);
+  padding: 20px;
+  border-radius: 16px;
+  background: rgba(11, 22, 37, 0.94);
+  border: 1px solid rgba(148, 197, 232, 0.28);
+  display: grid;
+  gap: 14px;
+}
+
+.v2-fallback-map {
+  width: 100%;
+  max-height: 55vh;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 197, 232, 0.22);
+  background: #07121e;
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .v2-speedo {
+    bottom: 162px;
+    right: 8px;
+    padding: 6px 10px;
+  }
 }

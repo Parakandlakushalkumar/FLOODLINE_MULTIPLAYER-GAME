@@ -42,6 +42,11 @@ export interface VehicleEntity {
   yaw: number;
   speed: number;
   steer: number;
+  angularVel?: number;
+  pitch?: number;
+  roll?: number;
+  wheelRot?: number;
+  braking?: boolean;
   driverId: string | null;
   passengerIds: string[];
   cargoCrateIds: string[];

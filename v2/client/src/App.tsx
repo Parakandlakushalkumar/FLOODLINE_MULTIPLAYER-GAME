@@ -3,7 +3,14 @@ import { ANCHORS, INTERACT_RADIUS, ROLE_META, VEHICLE_ENTER_RADIUS, type RoleId 
 import { dist2D } from '@v2shared/simulation';
 import type { WorldSnapshot } from '@v2shared/types';
 import { GameWsClient } from './net/wsClient';
-import { GameScene } from './world/GameScene';
+import { GameScene, type PerfStats } from './world/GameScene';
+import { SoundEngine } from './audio/soundEngine';
+import {
+  SceneErrorBoundary,
+  SchematicFallback2D,
+  detectWebGLSupport,
+} from './components/SceneErrorBoundary';
+import { clearGlbErrorCache, subscribeGlbErrors } from './world/useGlb';
 
 const SESSION_KEY = 'floodline.v2.session';
 
@@ -31,6 +38,14 @@ export function App() {
   const [rainEnabled, setRainEnabled] = useState(true);
   const [cameraMode, setCameraMode] = useState<'chase' | 'overhead'>('chase');
   const [assetStatus, setAssetStatus] = useState('');
+  const [failedAssets, setFailedAssets] = useState<string[]>([]);
+  const [retryKey, setRetryKey] = useState(0);
+  const [webglSupport, setWebglSupport] = useState(() => detectWebGLSupport());
+  const [contextLost, setContextLost] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const [perfStats, setPerfStats] = useState<PerfStats | null>(null);
+  const [showTutorial, setShowTutorial] = useState(true);
 
   // Camera refs updated smoothly without triggering React re-renders
   const camYawRef = useRef(Math.PI / 2); // looking west from East Depot
@@ -38,6 +53,9 @@ export function App() {
   const camDistRef = useRef(5.4);
   const draggingRef = useRef(false);
   const lastPtrRef = useRef({ x: 0, y: 0 });
+  const soundRef = useRef<SoundEngine | null>(null);
+  const prevScoreRef = useRef(0);
+  const prevVehicleRef = useRef<'boat' | 'truck' | null>(null);
 
   // Input state refs sent to authoritative 20Hz server
   const keysRef = useRef<Set<string>>(new Set());
@@ -57,8 +75,38 @@ export function App() {
       onStatus: (st) => setStatus(st),
     });
     wsRef.current = client;
-    return () => client.close();
+    const sfx = new SoundEngine();
+    soundRef.current = sfx;
+    const unsubErr = subscribeGlbErrors(setFailedAssets);
+    return () => {
+      unsubErr();
+      sfx.dispose();
+      client.close();
+    };
   }, []);
+
+  useEffect(() => {
+    soundRef.current?.setMuted(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    if (!snapshot || !selfId) return;
+    const me = snapshot.players.find((p) => p.id === selfId);
+    const v = me?.vehicleId ? snapshot.vehicles[me.vehicleId] : null;
+    soundRef.current?.update({
+      rainEnabled: snapshot.phase === 'playing' && rainEnabled,
+      vehicleId: v?.id ?? null,
+      vehicleSpeed: v?.speed ?? 0,
+    });
+    if (snapshot.teamScore > prevScoreRef.current) {
+      soundRef.current?.playChime('success');
+      prevScoreRef.current = snapshot.teamScore;
+    }
+    if ((me?.vehicleId ?? null) !== prevVehicleRef.current) {
+      soundRef.current?.playChime('vehicle');
+      prevVehicleRef.current = me?.vehicleId ?? null;
+    }
+  }, [snapshot, selfId, rainEnabled]);
 
   // Keyboard & mouse listeners during gameplay
   useEffect(() => {
@@ -305,10 +353,29 @@ export function App() {
   }
 
   // ---- ACTIVE 3D WORLD + MINIMAL HUD ----
+  const activeVehicle = selfPlayer?.vehicleId ? snapshot.vehicles[selfPlayer.vehicleId] : null;
+  const headingDeg = selfPlayer
+    ? Math.round((((selfPlayer.yaw * 180) / Math.PI) % 360 + 360) % 360)
+    : 0;
+  const targetBearingDeg = selfPlayer
+    ? Math.round(
+        ((((Math.atan2(missionInfo.target.x - selfPlayer.x, missionInfo.target.z - selfPlayer.z) - selfPlayer.yaw) * 180) / Math.PI) % 360 + 360) %
+          360,
+      )
+    : 0;
+
+  const handleRetry3D = () => {
+    clearGlbErrorCache();
+    setContextLost(false);
+    setWebglSupport(detectWebGLSupport());
+    setRetryKey((k) => k + 1);
+  };
+
   return (
     <div
       className="v2-canvas-wrap"
       onPointerDown={(e) => {
+        soundRef.current?.unlock();
         if ((e.target as HTMLElement).tagName === 'CANVAS') {
           draggingRef.current = true;
           lastPtrRef.current = { x: e.clientX, y: e.clientY };
@@ -329,37 +396,120 @@ export function App() {
         camDistRef.current = Math.max(3.6, Math.min(12.5, camDistRef.current + e.deltaY * 0.004));
       }}
     >
-      <GameScene
-        snapshot={snapshot}
-        selfId={selfId}
-        camYawRef={camYawRef}
-        camPitchRef={camPitchRef}
-        camDistRef={camDistRef}
-        cameraMode={cameraMode}
-        quality={quality}
-        rainEnabled={rainEnabled}
-        onAssetStatus={setAssetStatus}
-      />
+      {!webglSupport.supported || contextLost ? (
+        <SchematicFallback2D
+          snapshot={snapshot}
+          selfId={selfId}
+          title={contextLost ? 'WebGL Context Lost' : '3D Graphics Unavailable on This Device'}
+          reason={contextLost ? 'Your browser reclaimed the WebGL context. Click Retry 3D View to restore.' : webglSupport.reason}
+          onRetry={handleRetry3D}
+        />
+      ) : (
+        <SceneErrorBoundary
+          fallback={(errMsg, retry) => (
+            <SchematicFallback2D
+              snapshot={snapshot}
+              selfId={selfId}
+              title="3D Renderer Fallback Active"
+              reason={errMsg}
+              onRetry={() => {
+                handleRetry3D();
+                retry();
+              }}
+            />
+          )}
+        >
+          <GameScene
+            key={retryKey}
+            snapshot={snapshot}
+            selfId={selfId}
+            camYawRef={camYawRef}
+            camPitchRef={camPitchRef}
+            camDistRef={camDistRef}
+            userDraggingRef={draggingRef}
+            cameraMode={cameraMode}
+            quality={quality}
+            rainEnabled={rainEnabled}
+            retryKey={retryKey}
+            onAssetStatus={setAssetStatus}
+            onContextLost={() => setContextLost(true)}
+            onPerfStats={showStats ? setPerfStats : undefined}
+          />
+        </SceneErrorBoundary>
+      )}
 
-      {/* Top-Left: Mission Banner */}
+      {/* Top-Left: Mission Banner + Compass Arrow */}
       <div className="v2-hud-tl">
-        <div className="v2-pill">
-          <div style={{ fontWeight: 800, color: '#7dd3fc' }}>
-            {snapshot.phase === 'lobby'
-              ? `Staging Lobby · Room ${snapshot.roomCode}`
-              : snapshot.phase === 'finished'
-                ? 'All Missions Complete!'
-                : missionInfo.title}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: '#cbd5e1', marginTop: 2 }}>
-            {snapshot.phase === 'lobby'
-              ? `${snapshot.players.length}/4 squad connected · ready in East Depot`
-              : snapshot.phase === 'finished'
-                ? `Team Score: ${snapshot.teamScore} · Fictional simulation`
-                : `${missionInfo.desc} · ${distanceToTarget}m`}
+        <div className="v2-pill" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {snapshot.phase === 'playing' && (
+            <span
+              aria-hidden="true"
+              style={{
+                display: 'inline-flex',
+                width: 28,
+                height: 28,
+                borderRadius: '999px',
+                border: '1.5px solid rgba(125,211,252,0.55)',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '1rem',
+                color: '#fbbf24',
+                flexShrink: 0,
+                transform: `rotate(${-targetBearingDeg}deg)`,
+              }}
+            >
+              ↑
+            </span>
+          )}
+          <div>
+            <div style={{ fontWeight: 800, color: '#7dd3fc' }}>
+              {snapshot.phase === 'lobby'
+                ? `Staging Lobby · Room ${snapshot.roomCode}`
+                : snapshot.phase === 'finished'
+                  ? 'All Missions Complete!'
+                  : missionInfo.title}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: '#cbd5e1', marginTop: 2 }}>
+              {snapshot.phase === 'lobby'
+                ? `${snapshot.players.length}/4 squad connected · ready in East Depot`
+                : snapshot.phase === 'finished'
+                  ? `Team Score: ${snapshot.teamScore} · Fictional simulation`
+                  : `${missionInfo.desc} · ${distanceToTarget}m`}
+            </div>
           </div>
         </div>
         {assetStatus && <div className="v2-pill" style={{ color: '#fde68a' }}>{assetStatus}</div>}
+        {failedAssets.length > 0 && (
+          <div className="v2-pill" style={{ borderColor: '#fb7185', color: '#fecdd3', pointerEvents: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span>{failedAssets.length} 3D asset(s) failed to load.</span>
+            <button type="button" className="v2-btn" style={{ minHeight: 28, fontSize: '0.72rem', padding: '0 8px' }} onClick={handleRetry3D}>
+              Retry
+            </button>
+          </div>
+        )}
+        {showTutorial && snapshot.phase === 'playing' && (
+          <div className="v2-pill" style={{ pointerEvents: 'auto', fontSize: '0.75rem', lineHeight: 1.4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <strong style={{ color: '#2dd4bf' }}>Quick Controls</strong>
+              <button
+                type="button"
+                onClick={() => setShowTutorial(false)}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '0.8rem', padding: 0 }}
+                aria-label="Dismiss quick controls"
+              >
+                ✕
+              </button>
+            </div>
+            <div>Follow the <strong>↑ arrow</strong> &amp; glowing beacon. Hold <strong>E</strong> at the Pump, Breaker, Crates, or Meera. Press <strong>F</strong> to drive Truck or Boat (<strong>W</strong> fwd · <strong>S</strong> brake/rev · <strong>A/D</strong> steer).</div>
+          </div>
+        )}
+        {showStats && perfStats && (
+          <div className="v2-pill" style={{ fontSize: '0.72rem', fontFamily: 'monospace', color: '#99f6e4' }}>
+            <div>{perfStats.fps} FPS · {perfStats.drawCalls} calls · {Math.round(perfStats.triangles / 1000)}k tris</div>
+            <div>Geo: {perfStats.geometries} · Tex: {perfStats.textures}</div>
+            <div style={{ color: '#cbd5e1' }}>{perfStats.renderer.slice(0, 38)}</div>
+          </div>
+        )}
       </div>
 
       {/* Top-Center: Lobby Start / Finished Replay */}
@@ -409,6 +559,22 @@ export function App() {
         >
           Rain {rainEnabled ? 'ON' : 'OFF'}
         </button>
+        <button
+          type="button"
+          className="v2-btn"
+          style={{ minHeight: 36, fontSize: '0.76rem', padding: '0 10px' }}
+          onClick={() => setMuted((v) => !v)}
+        >
+          {muted ? 'Muted' : 'Audio'}
+        </button>
+        <button
+          type="button"
+          className="v2-btn"
+          style={{ minHeight: 36, fontSize: '0.76rem', padding: '0 10px' }}
+          onClick={() => setShowStats((v) => !v)}
+        >
+          Stats
+        </button>
         <select
           className="v2-select"
           style={{ minHeight: 36, fontSize: '0.76rem' }}
@@ -421,6 +587,19 @@ export function App() {
           <option value="high">High</option>
         </select>
       </div>
+
+      {/* Vehicle Speedometer & Heading HUD when driving */}
+      {activeVehicle && (
+        <div className="v2-speedo" aria-label="Vehicle telemetry">
+          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#2dd4bf' }}>
+            {Math.abs(activeVehicle.speed * 3.6).toFixed(0)} <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>km/h</span>
+          </div>
+          <div style={{ fontSize: '0.72rem', color: '#cbd5e1' }}>
+            {activeVehicle.id === 'boat' ? 'Rescue Boat' : 'Utility Truck'} · HDG {headingDeg}°
+            {activeVehicle.braking ? ' · BRAKE' : activeVehicle.speed < -0.25 ? ' · REV' : ''}
+          </div>
+        </div>
+      )}
 
       {/* Live Server Event Toast */}
       {snapshot.recentEvent && <div className="v2-event-toast">{snapshot.recentEvent}</div>}

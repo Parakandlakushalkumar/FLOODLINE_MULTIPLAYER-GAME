@@ -12,6 +12,7 @@ import {
   SPEED_WADE,
   TASK_SCORES,
   TRUCK_ACCEL,
+  TRUCK_BRAKE_DECEL,
   TRUCK_MAX_SPEED,
   VEHICLE_ENTER_RADIUS,
   type RoleId,
@@ -81,6 +82,11 @@ export class GameRoom {
         yaw: ANCHORS.boatSpawn.yaw,
         speed: 0,
         steer: 0,
+        angularVel: 0,
+        pitch: 0,
+        roll: 0,
+        wheelRot: 0,
+        braking: false,
         driverId: null,
         passengerIds: [],
         cargoCrateIds: [],
@@ -94,6 +100,11 @@ export class GameRoom {
         yaw: ANCHORS.truckSpawn.yaw,
         speed: 0,
         steer: 0,
+        angularVel: 0,
+        pitch: 0,
+        roll: 0,
+        wheelRot: 0,
+        braking: false,
         driverId: null,
         passengerIds: [],
         cargoCrateIds: [],
@@ -326,11 +337,16 @@ export class GameRoom {
       p.entity.x = closest.x + (closest === ANCHORS.boatLaunchDock ? 1.5 : 1.0);
       p.entity.z = closest.z;
     } else {
-      const sideX = v.x + Math.cos(v.yaw) * 2.1;
-      const sideZ = v.z - Math.sin(v.yaw) * 2.1;
-      const safe = resolveBuildingCollision(sideX, sideZ);
-      p.entity.x = safe.x;
-      p.entity.z = safe.z;
+      // Try driver's LEFT door (+cos(yaw), -sin(yaw)), then RIGHT door, avoiding buildings & deep water
+      const leftX = v.x + Math.cos(v.yaw) * 2.2;
+      const leftZ = v.z - Math.sin(v.yaw) * 2.2;
+      const rightX = v.x - Math.cos(v.yaw) * 2.2;
+      const rightZ = v.z + Math.sin(v.yaw) * 2.2;
+      const leftSafe = resolveBuildingCollision(leftX, leftZ);
+      const rightSafe = resolveBuildingCollision(rightX, rightZ);
+      const pick = !isDeepWaterForFoot(leftSafe.x, leftSafe.z) ? leftSafe : rightSafe;
+      p.entity.x = pick.x;
+      p.entity.z = pick.z;
     }
     p.entity.y = getGroundElevation(p.entity.x, p.entity.z);
 
@@ -541,49 +557,118 @@ export class GameRoom {
   private stepVehicle(v: VehicleEntity, dt: number, now: number): void {
     const driver = v.driverId ? this.players.get(v.driverId) : undefined;
     const throttle = driver ? driver.latestInput.throttle : 0;
-    const steer = driver ? driver.latestInput.steer : 0;
-    v.steer += (steer - v.steer) * Math.min(1, dt * 8);
+    const steerInput = driver ? driver.latestInput.steer : 0;
+    const prevSpeed = v.speed;
 
-    const maxSpd = v.id === 'boat' ? BOAT_MAX_SPEED : TRUCK_MAX_SPEED;
-    const accel = v.id === 'boat' ? BOAT_ACCEL : TRUCK_ACCEL;
-
-    if (Math.abs(throttle) > 0.05) {
-      v.speed += throttle * accel * dt;
-    } else {
-      v.speed *= Math.max(0, 1 - dt * (v.id === 'boat' ? 1.5 : 3.2));
-    }
-    v.speed = clamp(v.speed, -maxSpd * 0.45, maxSpd);
-
-    if (Math.abs(v.speed) > 0.25) {
-      const dir = v.speed >= 0 ? 1 : -1;
-      v.yaw += -v.steer * dir * (v.id === 'boat' ? 1.6 : 1.9) * dt * Math.min(1, Math.abs(v.speed) / 3.0);
-    }
-
-    const nextX = v.x + Math.sin(v.yaw) * v.speed * dt;
-    const nextZ = v.z + Math.cos(v.yaw) * v.speed * dt;
+    // Smooth steering wheel response (faster return-to-center)
+    const steerRate = Math.abs(steerInput) > 0.05 ? 7.5 : 9.5;
+    v.steer += (steerInput - v.steer) * Math.min(1, dt * steerRate);
 
     if (v.id === 'boat') {
+      const maxSpd = BOAT_MAX_SPEED;
+      const thrust = throttle * (throttle >= 0 ? BOAT_ACCEL : BOAT_ACCEL * 0.65);
+      // Hydrodynamic quadratic water drag + gentle linear viscosity
+      const drag = v.speed * Math.abs(v.speed) * 0.055 + v.speed * 0.42;
+      v.speed = clamp(v.speed + (thrust - drag) * dt, -maxSpd * 0.45, maxSpd);
+      if (Math.abs(throttle) < 0.05 && Math.abs(v.speed) < 0.08) v.speed = 0;
+
+      // Steering yaw momentum: canonical +Z forward => +dyaw turns LEFT, -dyaw turns RIGHT
+      // Note: steerInput = -1 (A / Left), +1 (D / Right)
+      const moveFactor = Math.max(0.28, Math.min(1, Math.abs(v.speed) / 2.2));
+      const reverseFlip = v.speed < -0.25 ? -1 : 1;
+      const targetAngVel = -v.steer * reverseFlip * 1.45 * moveFactor;
+      const angVel = (v.angularVel ?? 0) + (targetAngVel - (v.angularVel ?? 0)) * Math.min(1, dt * 4.2);
+      v.angularVel = angVel;
+      v.yaw += angVel * dt;
+
+      // Slight hydrodynamic drift/slip angle when turning fast
+      const slipYaw = v.yaw - angVel * 0.08;
+      const nextX = v.x + Math.sin(slipYaw) * v.speed * dt;
+      const nextZ = v.z + Math.cos(slipYaw) * v.speed * dt;
+
       if (isInBoatWater(nextX, nextZ)) {
         v.x = nextX;
         v.z = nextZ;
       } else {
-        v.speed *= 0.2;
+        // Slide gently along canal bank instead of dead-stopping
+        if (isInBoatWater(nextX, v.z)) {
+          v.x = nextX;
+          v.speed *= 0.85;
+        } else if (isInBoatWater(v.x, nextZ)) {
+          v.z = nextZ;
+          v.speed *= 0.85;
+        } else {
+          v.speed *= -0.18;
+        }
       }
-      // Gentle cosmetic bobbing baseline
-      v.y = -0.25 + Math.sin(now * 0.0028) * 0.04;
+
+      // Buoyancy waves + dynamic acceleration bow-lift & turning bank roll
+      const tSec = now * 0.001;
+      const waveBob = Math.sin(tSec * 2.2 + v.x * 0.14) * 0.045 + Math.cos(tSec * 1.7 + v.z * 0.12) * 0.03;
+      const accel = (v.speed - prevSpeed) / Math.max(0.001, dt);
+      v.y = -0.26 + waveBob;
+      v.pitch = clamp(-v.speed * 0.015 - accel * 0.012 + Math.sin(tSec * 1.8) * 0.025, -0.16, 0.16);
+      v.roll = clamp(angVel * Math.min(1, Math.abs(v.speed) / 4.5) * 0.14 + Math.cos(tSec * 1.45) * 0.03, -0.22, 0.22);
+      v.wheelRot = (v.wheelRot ?? 0) + (Math.abs(v.speed) + Math.abs(throttle) * 2.5) * dt * 10;
+      v.braking = false;
     } else {
-      const col = resolveBuildingCollision(nextX, nextZ, 1.4);
+      // Utility Truck: torque curve + explicit braking vs reverse + rolling drag
+      const maxSpd = TRUCK_MAX_SPEED;
+      const braking = (throttle < -0.05 && v.speed > 0.35) || (throttle > 0.05 && v.speed < -0.35);
+      v.braking = braking;
+
+      if (braking) {
+        const decel = TRUCK_BRAKE_DECEL * Math.abs(throttle);
+        if (v.speed > 0) v.speed = Math.max(0, v.speed - decel * dt);
+        else v.speed = Math.min(0, v.speed + decel * dt);
+      } else if (Math.abs(throttle) > 0.05) {
+        const ratio = Math.abs(v.speed) / maxSpd;
+        const torqueMult = 1.0 - ratio * 0.55; // stronger low-gear pull, smooth top-end taper
+        const dirAccel = throttle > 0 ? TRUCK_ACCEL : TRUCK_ACCEL * 0.65;
+        v.speed += throttle * dirAccel * torqueMult * dt;
+      } else {
+        // Natural rolling resistance + air drag
+        const drag = Math.sign(v.speed) * (2.6 + Math.abs(v.speed) * 0.25) * dt;
+        if (Math.abs(drag) >= Math.abs(v.speed)) v.speed = 0;
+        else v.speed -= drag;
+      }
+      v.speed = clamp(v.speed, -maxSpd * 0.42, maxSpd);
+
+      // Speed-sensitive Ackermann steering (+Z forward => A/-1 -> +dyaw LEFT, D/+1 -> -dyaw RIGHT)
+      if (Math.abs(v.speed) > 0.12) {
+        const dir = v.speed >= 0 ? 1 : -1;
+        const speedNorm = Math.min(1, Math.abs(v.speed) / 3.2);
+        const highSpeedDamp = 1.0 - Math.max(0, (Math.abs(v.speed) - 8) / 14);
+        const angVel = -v.steer * dir * 1.95 * speedNorm * highSpeedDamp;
+        v.angularVel = angVel;
+        v.yaw += angVel * dt;
+      } else {
+        v.angularVel = 0;
+      }
+
+      const nextX = v.x + Math.sin(v.yaw) * v.speed * dt;
+      const nextZ = v.z + Math.cos(v.yaw) * v.speed * dt;
+      const col = resolveBuildingCollision(nextX, nextZ, 1.45);
       const blockedByWater = isDeepWaterForFoot(col.x, col.z);
       const blockedByFlood = insideRect(col.x, col.z, FLOOD_ROAD_ZONE) && this.floodRoadLevel > 0.28;
       if (blockedByWater || blockedByFlood) {
-        v.speed *= 0.15;
+        v.speed *= -0.15;
         if (blockedByFlood && driver) {
           this.setEvent('Canal Road flooded — drain it at the Pump Station first!', now);
         }
       } else {
+        if (col.x !== nextX || col.z !== nextZ) v.speed *= 0.65; // scrub speed on wall scrape
         v.x = col.x;
         v.z = col.z;
       }
+
+      // Accumulate wheel spin angle (wheel radius ~0.46m => rad = dist / 0.46)
+      v.wheelRot = (v.wheelRot ?? 0) + (v.speed * dt) / 0.46;
+      const accel = (v.speed - prevSpeed) / Math.max(0.001, dt);
+      const targetPitch = clamp(-accel * 0.011, -0.09, 0.09); // squat on accel, nose-dive on brake
+      const targetRoll = clamp((v.angularVel ?? 0) * Math.min(1, Math.abs(v.speed) / 6) * 0.075, -0.09, 0.09);
+      v.pitch = (v.pitch ?? 0) + (targetPitch - (v.pitch ?? 0)) * Math.min(1, dt * 8);
+      v.roll = (v.roll ?? 0) + (targetRoll - (v.roll ?? 0)) * Math.min(1, dt * 8);
       v.y = getGroundElevation(v.x, v.z);
     }
   }

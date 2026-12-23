@@ -2,12 +2,21 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { BUILDINGS } from '@v2shared/constants';
-import type { PlayerEntity, WorldSnapshot } from '@v2shared/types';
+import type { PlayerEntity, VehicleEntity, WorldSnapshot } from '@v2shared/types';
 import { createWorldTextures } from './textures';
 import { NeraluWorld } from './NeraluWorld';
 import { RescueBoat, UtilityTruck } from './Vehicles';
 import { Interactables } from './Interactables';
 import { ResponderRig } from './ResponderRig';
+
+export interface PerfStats {
+  fps: number;
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  renderer: string;
+}
 
 interface GameSceneProps {
   snapshot: WorldSnapshot;
@@ -15,23 +24,27 @@ interface GameSceneProps {
   camYawRef: React.MutableRefObject<number>;
   camPitchRef: React.MutableRefObject<number>;
   camDistRef: React.MutableRefObject<number>;
+  userDraggingRef: React.MutableRefObject<boolean>;
   cameraMode: 'chase' | 'overhead';
   quality: 'low' | 'balanced' | 'high';
   rainEnabled: boolean;
+  retryKey: number;
   onAssetStatus: (msg: string) => void;
+  onContextLost: () => void;
+  onPerfStats?: (stats: PerfStats) => void;
 }
 
 function clampCameraAgainstBuildings(fromX: number, fromZ: number, toX: number, toZ: number): number {
   let maxT = 1.0;
   const dx = toX - fromX;
   const dz = toZ - fromZ;
-  const steps = 10;
+  const steps = 12;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const px = fromX + dx * t;
     const pz = fromZ + dz * t;
     for (const b of BUILDINGS) {
-      if (Math.abs(px - b.x) < b.w / 2 + 0.5 && Math.abs(pz - b.z) < b.d / 2 + 0.5) {
+      if (Math.abs(px - b.x) < b.w / 2 + 0.6 && Math.abs(pz - b.z) < b.d / 2 + 0.6) {
         maxT = Math.max(0.28, (i - 1) / steps);
         return maxT;
       }
@@ -40,11 +53,12 @@ function clampCameraAgainstBuildings(fromX: number, fromZ: number, toX: number, 
   return maxT;
 }
 
-/**
- * Generates a moody monsoon-evening coastal PMREM reflection map (deep slate sky,
- * cool steel horizon, warm sodium street bounce, dark wet ground) instead of a
- * bright white indoor studio box.
- */
+function shortestAngleDiff(a: number, b: number): number {
+  let d = (b - a + Math.PI) % (Math.PI * 2);
+  if (d < 0) d += Math.PI * 2;
+  return d - Math.PI;
+}
+
 function MonsoonEnvironment() {
   const { gl, scene } = useThree();
   useEffect(() => {
@@ -57,7 +71,7 @@ function MonsoonEnvironment() {
       uniforms: {
         uZenith: { value: new THREE.Color('#0f263c') },
         uHorizon: { value: new THREE.Color('#355c7a') },
-        uWarmGlow: { value: new THREE.Color('#274762') },
+        uGlow: { value: new THREE.Color('#274762') },
         uGround: { value: new THREE.Color('#0f1a24') },
       },
       vertexShader: `
@@ -68,7 +82,7 @@ function MonsoonEnvironment() {
         }
       `,
       fragmentShader: `
-        uniform vec3 uZenith, uHorizon, uWarmGlow, uGround;
+        uniform vec3 uZenith, uHorizon, uGlow, uGround;
         varying vec3 vDir;
         void main() {
           float y = vDir.y;
@@ -76,24 +90,22 @@ function MonsoonEnvironment() {
             ? mix(uHorizon, uZenith, smoothstep(0.0, 0.72, y))
             : mix(uHorizon * 0.45, uGround, smoothstep(0.0, -0.35, y));
           float band = exp(-abs(y - 0.04) * 14.0);
-          col += uWarmGlow * band * 0.45;
+          col += uGlow * band * 0.45;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
-    const dome = new THREE.Mesh(domeGeo, domeMat);
-    envScene.add(dome);
+    envScene.add(new THREE.Mesh(domeGeo, domeMat));
 
-    // Subtle soft overcast cloud light cards for realistic metallic/wet highlights
-    const cardMat = new THREE.MeshBasicMaterial({ color: '#9ec5e6' });
     const cardGeo = new THREE.PlaneGeometry(14, 6);
+    const cardMat = new THREE.MeshBasicMaterial({ color: '#9ec5e6' });
     const card1 = new THREE.Mesh(cardGeo, cardMat);
     card1.position.set(10, 12, -10);
     card1.lookAt(0, 0, 0);
     envScene.add(card1);
 
-    const amberMat = new THREE.MeshBasicMaterial({ color: '#68a6cc' });
-    const card2 = new THREE.Mesh(new THREE.PlaneGeometry(14, 4), amberMat);
+    const card2Mat = new THREE.MeshBasicMaterial({ color: '#68a6cc' });
+    const card2 = new THREE.Mesh(new THREE.PlaneGeometry(14, 4), card2Mat);
     card2.position.set(-14, 4, 6);
     card2.lookAt(0, 0, 0);
     envScene.add(card2);
@@ -108,7 +120,7 @@ function MonsoonEnvironment() {
       domeMat.dispose();
       cardGeo.dispose();
       cardMat.dispose();
-      amberMat.dispose();
+      card2Mat.dispose();
       pmrem.dispose();
     };
   }, [gl, scene]);
@@ -122,9 +134,9 @@ function MonsoonSkyDome() {
         side: THREE.BackSide,
         depthWrite: false,
         uniforms: {
-          uTop: { value: new THREE.Color('#091421') },
-          uMid: { value: new THREE.Color('#1a334a') },
-          uHorizon: { value: new THREE.Color('#2c4b63') },
+          uTop: { value: new THREE.Color('#091625') },
+          uMid: { value: new THREE.Color('#1c3a54') },
+          uHorizon: { value: new THREE.Color('#345973') },
         },
         vertexShader: `
           varying vec3 vPos;
@@ -154,22 +166,60 @@ function MonsoonSkyDome() {
   );
 }
 
+function PerfMonitor({ onPerfStats }: { onPerfStats?: (stats: PerfStats) => void }) {
+  const { gl } = useThree();
+  const frames = useRef(0);
+  const accTime = useRef(0);
+  const rendererName = useMemo(() => {
+    try {
+      const ctx = gl.getContext();
+      const ext = ctx.getExtension('WEBGL_debug_renderer_info');
+      if (ext) {
+        const val = ctx.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+        if (typeof val === 'string') return val;
+      }
+    } catch {
+      // Ignore
+    }
+    return 'WebGL';
+  }, [gl]);
+
+  useFrame((_, delta) => {
+    if (!onPerfStats) return;
+    frames.current += 1;
+    accTime.current += delta;
+    if (accTime.current >= 0.8) {
+      onPerfStats({
+        fps: Math.round(frames.current / accTime.current),
+        drawCalls: gl.info.render.calls,
+        triangles: gl.info.render.triangles,
+        geometries: gl.info.memory.geometries,
+        textures: gl.info.memory.textures,
+        renderer: rendererName,
+      });
+      frames.current = 0;
+      accTime.current = 0;
+    }
+  });
+  return null;
+}
+
 function ChaseCamera({
   target,
-  inVehicle,
-  vehicleId,
+  activeVehicle,
   cameraMode,
   camYawRef,
   camPitchRef,
   camDistRef,
+  userDraggingRef,
 }: {
   target: PlayerEntity | undefined;
-  inVehicle: boolean;
-  vehicleId: 'boat' | 'truck' | null;
+  activeVehicle: VehicleEntity | null;
   cameraMode: 'chase' | 'overhead';
   camYawRef: React.MutableRefObject<number>;
   camPitchRef: React.MutableRefObject<number>;
   camDistRef: React.MutableRefObject<number>;
+  userDraggingRef: React.MutableRefObject<boolean>;
 }) {
   const { camera } = useThree();
   const smoothPos = useRef(new THREE.Vector3(29, 4.5, -24));
@@ -179,26 +229,39 @@ function ChaseCamera({
     if (!target) return;
     const dt = Math.min(delta, 0.05);
 
+    // Gently auto-align chase camera BEHIND driven vehicle (+Z forward => behind is yaw + PI)
+    if (activeVehicle && cameraMode === 'chase' && !userDraggingRef.current) {
+      const behindYaw = activeVehicle.yaw + Math.PI;
+      const alignRate = Math.abs(activeVehicle.speed) > 0.3 ? 4.8 : 2.6;
+      camYawRef.current += shortestAngleDiff(camYawRef.current, behindYaw) * Math.min(1, dt * alignRate);
+    }
+
     let desiredPos: THREE.Vector3;
     if (cameraMode === 'overhead') {
-      desiredPos = new THREE.Vector3(target.x + 2, 18.5, target.z + 13.5);
+      desiredPos = new THREE.Vector3(target.x + 2, 19.5, target.z + 14.5);
     } else {
-      const baseDist = inVehicle ? (vehicleId === 'boat' ? 11.5 : 10.2) : camDistRef.current;
-      const pitch = camPitchRef.current;
+      const baseDist = activeVehicle ? (activeVehicle.id === 'boat' ? 11.8 : 10.6) : camDistRef.current;
+      const pitch = activeVehicle ? Math.max(0.26, Math.min(0.55, camPitchRef.current)) : camPitchRef.current;
       const yaw = camYawRef.current;
-      const heightOffset = inVehicle ? (vehicleId === 'boat' ? 4.4 : 3.8) : 2.0 + Math.sin(pitch) * baseDist * 0.65;
+      const heightOffset = activeVehicle
+        ? (activeVehicle.id === 'boat' ? 4.6 : 4.2)
+        : 2.0 + Math.sin(pitch) * baseDist * 0.65;
       const horiz = Math.cos(pitch) * baseDist;
       const rawX = target.x + Math.sin(yaw) * horiz;
       const rawZ = target.z + Math.cos(yaw) * horiz;
       const safeT = clampCameraAgainstBuildings(target.x, target.z, rawX, rawZ);
       desiredPos = new THREE.Vector3(
         target.x + (rawX - target.x) * safeT,
-        Math.max(1.4, target.y + heightOffset),
+        Math.max(1.35, target.y + heightOffset),
         target.z + (rawZ - target.z) * safeT,
       );
     }
 
-    const desiredLook = new THREE.Vector3(target.x, target.y + (inVehicle ? 1.2 : 1.38), target.z);
+    const desiredLook = new THREE.Vector3(
+      target.x + (activeVehicle ? Math.sin(activeVehicle.yaw) * 1.4 : 0),
+      target.y + (activeVehicle ? 1.15 : 1.38),
+      target.z + (activeVehicle ? Math.cos(activeVehicle.yaw) * 1.4 : 0),
+    );
     const k = Math.min(1, dt * 9.0);
     smoothPos.current.lerp(desiredPos, k);
     smoothLook.current.lerp(desiredLook, k);
@@ -210,48 +273,55 @@ function ChaseCamera({
   return null;
 }
 
-function SceneContents(props: Omit<GameSceneProps, 'quality'> & { shadowMapSize: number }) {
+function SceneContents(props: Omit<GameSceneProps, 'quality' | 'onContextLost'> & { shadowMapSize: number }) {
   const textures = useMemo(() => createWorldTextures(), []);
   useEffect(() => () => textures.dispose(), [textures]);
 
   const selfPlayer = props.snapshot.players.find((p) => p.id === props.selfId);
+  const activeVehicle = selfPlayer?.vehicleId ? props.snapshot.vehicles[selfPlayer.vehicleId] : null;
 
   return (
     <>
       <color attach="background" args={['#112233']} />
-      <fog attach="fog" args={['#193044', 44, 155]} />
+      <fog attach="fog" args={['#1e3a52', 42, 152]} />
       <MonsoonSkyDome />
       <MonsoonEnvironment />
+      <PerfMonitor onPerfStats={props.onPerfStats} />
 
-      <hemisphereLight args={['#a8d5f2', '#263545', 1.5]} />
+      <hemisphereLight args={['#a8d5f2', '#263545', 1.55]} />
       <directionalLight
         position={[38, 52, -26]}
-        intensity={2.05}
+        intensity={2.1}
         color="#e6f3ff"
         castShadow
         shadow-mapSize-width={props.shadowMapSize}
         shadow-mapSize-height={props.shadowMapSize}
-        shadow-camera-left={-72}
-        shadow-camera-right={72}
-        shadow-camera-top={72}
-        shadow-camera-bottom={-72}
+        shadow-camera-left={-74}
+        shadow-camera-right={74}
+        shadow-camera-top={74}
+        shadow-camera-bottom={-74}
         shadow-bias={-0.0004}
       />
-      <directionalLight position={[-42, 22, 34]} intensity={0.9} color="#7dd3fc" />
+      <directionalLight position={[-42, 22, 34]} intensity={0.92} color="#7dd3fc" />
 
       <ChaseCamera
         target={selfPlayer}
-        inVehicle={Boolean(selfPlayer?.vehicleId)}
-        vehicleId={selfPlayer?.vehicleId ?? null}
+        activeVehicle={activeVehicle}
         cameraMode={props.cameraMode}
         camYawRef={props.camYawRef}
         camPitchRef={props.camPitchRef}
         camDistRef={props.camDistRef}
+        userDraggingRef={props.userDraggingRef}
       />
 
-      <NeraluWorld textures={textures} floodRoadLevel={props.snapshot.floodRoadLevel} rainEnabled={props.rainEnabled} />
-      <RescueBoat boat={props.snapshot.vehicles.boat} />
-      <UtilityTruck truck={props.snapshot.vehicles.truck} />
+      <NeraluWorld
+        textures={textures}
+        floodRoadLevel={props.snapshot.floodRoadLevel}
+        rainEnabled={props.rainEnabled}
+        retryKey={props.retryKey}
+      />
+      <RescueBoat boat={props.snapshot.vehicles.boat} retryKey={props.retryKey} />
+      <UtilityTruck truck={props.snapshot.vehicles.truck} retryKey={props.retryKey} />
       <Interactables snapshot={props.snapshot} />
 
       {props.snapshot.players.map((p) => (
@@ -279,8 +349,20 @@ export function GameScene(props: GameSceneProps) {
       gl={{
         antialias: props.quality !== 'low',
         powerPreference: 'high-performance',
+        failIfMajorPerformanceCaveat: false,
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.18,
+      }}
+      onCreated={({ gl }) => {
+        const canvas = gl.domElement;
+        canvas.addEventListener(
+          'webglcontextlost',
+          (ev) => {
+            ev.preventDefault();
+            props.onContextLost();
+          },
+          false,
+        );
       }}
     >
       <SceneContents
@@ -289,10 +371,13 @@ export function GameScene(props: GameSceneProps) {
         camYawRef={props.camYawRef}
         camPitchRef={props.camPitchRef}
         camDistRef={props.camDistRef}
+        userDraggingRef={props.userDraggingRef}
         cameraMode={props.cameraMode}
         rainEnabled={props.rainEnabled}
+        retryKey={props.retryKey}
         onAssetStatus={props.onAssetStatus}
-        shadowMapSize={shadowMapSize}
+        onPerfStats={props.onPerfStats}
+      shadowMapSize={shadowMapSize}
       />
     </Canvas>
   );
