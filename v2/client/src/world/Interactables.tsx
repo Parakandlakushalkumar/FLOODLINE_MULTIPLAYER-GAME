@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ANCHORS } from '@v2shared/constants';
 import type { WorldSnapshot } from '@v2shared/types';
+import { fitCloneToGround, useGlbTemplate } from './useGlb';
 
 function WaypointBeacon({ x, z, color }: { x: number; z: number; color: string }) {
   const ringRef = useRef<THREE.Mesh | null>(null);
@@ -34,31 +34,32 @@ function WaypointBeacon({ x, z, color }: { x: number; z: number; color: string }
   );
 }
 
+function CrateMesh({ template, x, y, z }: { template: THREE.Group | null; x: number; y: number; z: number }) {
+  const fitted = useMemo(() => (template ? fitCloneToGround(template, { targetMaxSpan: 0.92 }) : null), [template]);
+  return (
+    <group position={[x, y, z]}>
+      {fitted ? (
+        <primitive object={fitted} />
+      ) : (
+        <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.84, 0.66, 0.72]} />
+          <meshStandardMaterial color="#b45309" roughness={0.78} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
 export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
   const pumpRef = useRef<THREE.Group | null>(null);
-  const [pumpGlb, setPumpGlb] = useState<THREE.Group | null>(null);
+  const pumpTpl = useGlbTemplate('/assets/models/pump_station.glb');
+  const breakerTpl = useGlbTemplate('/assets/models/breaker_cabinet.glb');
+  const crateTpl = useGlbTemplate('/assets/models/supply_crate.glb');
+  const meeraTpl = useGlbTemplate('/assets/models/civilian_meera.glb');
 
-  useEffect(() => {
-    let alive = true;
-    new GLTFLoader().loadAsync('/assets/models/pump_station.glb').then((gltf) => {
-      if (!alive) return;
-      const root = gltf.scene;
-      const box = new THREE.Box3().setFromObject(root);
-      const center = new THREE.Vector3();
-      box.getCenter(center);
-      root.position.set(-center.x, -box.min.y, -center.z);
-      root.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) {
-          o.castShadow = true;
-          o.receiveShadow = true;
-        }
-      });
-      setPumpGlb(root);
-    }).catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const pumpObj = useMemo(() => (pumpTpl ? fitCloneToGround(pumpTpl) : null), [pumpTpl]);
+  const breakerObj = useMemo(() => (breakerTpl ? fitCloneToGround(breakerTpl) : null), [breakerTpl]);
+  const meeraObj = useMemo(() => (meeraTpl ? fitCloneToGround(meeraTpl, { targetHeight: 1.65 }) : null), [meeraTpl]);
 
   useFrame((state) => {
     if (pumpRef.current && snapshot.pumpActivated) {
@@ -88,100 +89,70 @@ export function Interactables({ snapshot }: { snapshot: WorldSnapshot }) {
 
   return (
     <group>
-      {/* 1. Blender-authored Pump Station */}
+      {/* 1. Blender Pump Station */}
       <group position={[ANCHORS.pumpStation.x, 0, ANCHORS.pumpStation.z]}>
-        <group ref={pumpRef}>{pumpGlb && <primitive object={pumpGlb} />}</group>
+        <group ref={pumpRef}>{pumpObj && <primitive object={pumpObj} />}</group>
         <mesh position={[0.5, 1.55, 0]}>
           <sphereGeometry args={[0.14, 12, 12]} />
           <meshStandardMaterial
             color={snapshot.pumpActivated ? '#34d399' : '#fbbf24'}
             emissive={snapshot.pumpActivated ? '#10b981' : '#f59e0b'}
-            emissiveIntensity={1.6}
+            emissiveIntensity={1.8}
           />
         </mesh>
         <pointLight
           position={[0.5, 1.9, 0]}
-          intensity={snapshot.pumpActivated ? 8 : 5}
+          intensity={snapshot.pumpActivated ? 6 : 4}
           distance={12}
+          decay={1.8}
           color={snapshot.pumpActivated ? '#34d399' : '#fbbf24'}
         />
       </group>
 
-      {/* 2. Breaker Cabinet */}
+      {/* 2. Blender Breaker Cabinet */}
       <group position={[ANCHORS.breakerCabinet.x, 0, ANCHORS.breakerCabinet.z]}>
-        <mesh position={[0, 0.1, 0]} receiveShadow>
-          <boxGeometry args={[1.6, 0.2, 1.2]} />
-          <meshStandardMaterial color="#475569" roughness={0.85} />
-        </mesh>
-        <mesh position={[0, 1.05, 0]} castShadow>
-          <boxGeometry args={[1.15, 1.75, 0.65]} />
-          <meshStandardMaterial color="#334155" roughness={0.5} metalness={0.55} />
-        </mesh>
-        <mesh position={[0, 1.2, 0.34]}>
-          <boxGeometry args={[0.68, 0.68, 0.04]} />
+        {breakerObj && <primitive object={breakerObj} />}
+        <mesh position={[0, 1.92, 0]}>
+          <sphereGeometry args={[0.11, 10, 10]} />
           <meshStandardMaterial
-            color={snapshot.breakerRepaired ? '#059669' : '#991b1b'}
-            emissive={snapshot.breakerRepaired ? '#10b981' : '#ef4444'}
-            emissiveIntensity={0.9}
+            color={snapshot.breakerRepaired ? '#34d399' : '#fb7185'}
+            emissive={snapshot.breakerRepaired ? '#10b981' : '#e11d48'}
+            emissiveIntensity={1.8}
           />
         </mesh>
         <pointLight
-          position={[0, 2.1, 0.6]}
-          intensity={snapshot.breakerRepaired ? 8 : 4}
-          distance={12}
+          position={[0, 2.2, 0.7]}
+          intensity={snapshot.breakerRepaired ? 9 : 4}
+          distance={14}
           color={snapshot.breakerRepaired ? '#34d399' : '#fb7185'}
         />
       </group>
 
       {/* Shelter Floodlights */}
       <pointLight
-        position={[24, 6.2, 22]}
-        intensity={snapshot.breakerRepaired ? 36 : 8}
-        distance={30}
+        position={[24, 6.4, 22]}
+        intensity={snapshot.breakerRepaired ? 40 : 10}
+        distance={34}
         color="#fef3c7"
       />
 
-      {/* Shelter Drop-off Pad */}
+      {/* Shelter Drop-off Zone */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[ANCHORS.shelterDropoff.x, 0.04, ANCHORS.shelterDropoff.z]}>
         <planeGeometry args={[5.2, 4.2]} />
         <meshStandardMaterial color="#0f766e" roughness={0.85} transparent opacity={0.62} />
       </mesh>
 
-      {/* 3. Supply Crates */}
+      {/* 3. Blender Supply Crates */}
       {snapshot.crates.map((c) => (
-        <group key={c.id} position={[c.x, c.y + 0.34, c.z]}>
-          <mesh castShadow receiveShadow>
-            <boxGeometry args={[0.84, 0.66, 0.72]} />
-            <meshStandardMaterial color="#b45309" roughness={0.72} />
-          </mesh>
-          <mesh position={[0, 0, 0]}>
-            <boxGeometry args={[0.87, 0.14, 0.75]} />
-            <meshStandardMaterial color="#fde68a" roughness={0.5} />
-          </mesh>
-          <mesh position={[0, 0.35, 0]}>
-            <boxGeometry args={[0.3, 0.04, 0.3]} />
-            <meshStandardMaterial color="#10b981" emissive="#059669" emissiveIntensity={0.5} />
-          </mesh>
-        </group>
+        <CrateMesh key={c.id} template={crateTpl} x={c.x} y={c.y} z={c.z} />
       ))}
 
-      {/* 4. Civilian NPC (Meera) */}
+      {/* 4. Blender Civilian NPC (Meera) */}
       {snapshot.civilianState !== 'in_boat' && (
         <group position={[snapshot.civilianX, 0, snapshot.civilianZ]}>
-          <mesh position={[0, 0.42, 0]} castShadow>
-            <cylinderGeometry args={[0.18, 0.24, 0.84, 12]} />
-            <meshStandardMaterial color="#334155" roughness={0.8} />
-          </mesh>
-          <mesh position={[0, 1.08, 0]} castShadow>
-            <capsuleGeometry args={[0.21, 0.44, 6, 12]} />
-            <meshStandardMaterial color="#a78bfa" roughness={0.78} />
-          </mesh>
-          <mesh position={[0, 1.56, 0]} castShadow>
-            <sphereGeometry args={[0.17, 14, 14]} />
-            <meshStandardMaterial color="#c08b6a" roughness={0.68} />
-          </mesh>
+          {meeraObj && <primitive object={meeraObj} />}
           {snapshot.civilianState === 'waiting' && (
-            <pointLight position={[0.6, 1.8, 0]} intensity={10} distance={14} color="#fde68a" />
+            <pointLight position={[0.6, 2.0, 0]} intensity={12} distance={15} color="#fde68a" />
           )}
         </group>
       )}

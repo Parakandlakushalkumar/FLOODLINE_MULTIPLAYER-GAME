@@ -31,59 +31,79 @@ function finalize(c: HTMLCanvasElement, repeatX = 1, repeatY = 1, isColor = true
 }
 
 function createAsphalt(): { map: THREE.CanvasTexture; rough: THREE.CanvasTexture } {
-  const [c, ctx] = makeCanvas(512, 512);
-  ctx.fillStyle = '#2b3440';
-  ctx.fillRect(0, 0, 512, 512);
+  const S = 512;
+  const [c, ctx] = makeCanvas(S, S);
+  ctx.fillStyle = '#1d242e';
+  ctx.fillRect(0, 0, S, S);
 
-  // Fine mineral aggregate grain (no distracting dots/spots!)
-  for (let i = 0; i < 16000; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 36 + Math.floor(Math.random() * 22);
-    ctx.fillStyle = `rgb(${v},${v + 5},${v + 12})`;
+  // Fine mineral aggregate grain (seamless)
+  for (let i = 0; i < 18000; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    const v = 24 + Math.floor(Math.random() * 20);
+    ctx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle broad tonal patches for natural weathered monsoon asphalt
-  for (let i = 0; i < 18; i++) {
-    const gx = Math.random() * 512;
-    const gy = Math.random() * 512;
-    const rad = 55 + Math.random() * 90;
-    const g = ctx.createRadialGradient(gx, gy, 4, gx, gy, rad);
-    g.addColorStop(0, i % 2 === 0 ? 'rgba(20,28,38,0.16)' : 'rgba(62,76,92,0.12)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(gx, gy, rad, 0, Math.PI * 2);
-    ctx.fill();
+  // Toroidally wrapped tonal wear patches (zero visible tile seams!)
+  const drawWrapped = (
+    targetCtx: CanvasRenderingContext2D,
+    gx: number,
+    gy: number,
+    rad: number,
+    inner: string,
+    outer: string,
+  ) => {
+    for (const ox of [-S, 0, S]) {
+      for (const oy of [-S, 0, S]) {
+        const px = gx + ox;
+        const py = gy + oy;
+        if (px + rad < 0 || px - rad > S || py + rad < 0 || py - rad > S) continue;
+        const g = targetCtx.createRadialGradient(px, py, 6, px, py, rad);
+        g.addColorStop(0, inner);
+        g.addColorStop(1, outer);
+        targetCtx.fillStyle = g;
+        targetCtx.beginPath();
+        targetCtx.arc(px, py, rad, 0, Math.PI * 2);
+        targetCtx.fill();
+      }
+    }
+  };
+
+  for (let i = 0; i < 14; i++) {
+    drawWrapped(
+      ctx,
+      Math.random() * S,
+      Math.random() * S,
+      60 + Math.random() * 90,
+      i % 2 === 0 ? 'rgba(12,17,24,0.22)' : 'rgba(46,56,68,0.14)',
+      'rgba(0,0,0,0)',
+    );
   }
 
-  // Subtle, organic rain-dampness roughness map (avoids sharp circular puddle polka-dots!)
-  const [rc, rctx] = makeCanvas(512, 512);
-  rctx.fillStyle = '#9c9c9c'; // damp matte base (0.61)
-  rctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 12; i++) {
-    const gx = Math.random() * 512;
-    const gy = Math.random() * 512;
-    const rad = 75 + Math.random() * 115;
-    const g = rctx.createRadialGradient(gx, gy, 10, gx, gy, rad);
-    g.addColorStop(0, 'rgba(72,72,72,0.55)'); // softly glossy damp patch (0.28)
-    g.addColorStop(0.65, 'rgba(110,110,110,0.28)');
-    g.addColorStop(1, 'rgba(156,156,156,0)');
-    rctx.fillStyle = g;
-    rctx.beginPath();
-    rctx.ellipse(gx, gy, rad * 1.2, rad * 0.72, Math.random() * Math.PI, 0, Math.PI * 2);
-    rctx.fill();
+  // Seamless dampness roughness map (matte 0.80 base with soft damp sheen ~0.42)
+  const [rc, rctx] = makeCanvas(S, S);
+  rctx.fillStyle = '#cccccc'; // ~0.80 roughness
+  rctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 10; i++) {
+    drawWrapped(
+      rctx,
+      Math.random() * S,
+      Math.random() * S,
+      70 + Math.random() * 110,
+      'rgba(105,105,105,0.62)', // damp sheen (~0.42)
+      'rgba(204,204,204,0)',
+    );
   }
   for (let i = 0; i < 6000; i++) {
-    const v = 128 + Math.floor(Math.random() * 44);
-    rctx.fillStyle = `rgba(${v},${v},${v},0.25)`;
-    rctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+    const v = 165 + Math.floor(Math.random() * 50);
+    rctx.fillStyle = `rgba(${v},${v},${v},0.22)`;
+    rctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
   }
 
   return {
-    map: finalize(c, 5, 5, true),
-    rough: finalize(rc, 3, 3, false),
+    map: finalize(c, 5, 8, true),
+    rough: finalize(rc, 5, 8, false),
   };
 }
 

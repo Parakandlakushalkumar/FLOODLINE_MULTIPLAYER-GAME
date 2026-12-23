@@ -21,16 +21,7 @@ interface GameSceneProps {
   onAssetStatus: (msg: string) => void;
 }
 
-/**
- * Simple fast segment-vs-AABB clip distance check so the chase camera pulls inward
- * cleanly instead of clipping inside buildings.
- */
-function clampCameraAgainstBuildings(
-  fromX: number,
-  fromZ: number,
-  toX: number,
-  toZ: number,
-): number {
+function clampCameraAgainstBuildings(fromX: number, fromZ: number, toX: number, toZ: number): number {
   let maxT = 1.0;
   const dx = toX - fromX;
   const dz = toZ - fromZ;
@@ -47,6 +38,120 @@ function clampCameraAgainstBuildings(
     }
   }
   return maxT;
+}
+
+/**
+ * Generates a moody monsoon-evening coastal PMREM reflection map (deep slate sky,
+ * cool steel horizon, warm sodium street bounce, dark wet ground) instead of a
+ * bright white indoor studio box.
+ */
+function MonsoonEnvironment() {
+  const { gl, scene } = useThree();
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const envScene = new THREE.Scene();
+
+    const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uZenith: { value: new THREE.Color('#0f263c') },
+        uHorizon: { value: new THREE.Color('#355c7a') },
+        uWarmGlow: { value: new THREE.Color('#274762') },
+        uGround: { value: new THREE.Color('#0f1a24') },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenith, uHorizon, uWarmGlow, uGround;
+        varying vec3 vDir;
+        void main() {
+          float y = vDir.y;
+          vec3 col = y >= 0.0
+            ? mix(uHorizon, uZenith, smoothstep(0.0, 0.72, y))
+            : mix(uHorizon * 0.45, uGround, smoothstep(0.0, -0.35, y));
+          float band = exp(-abs(y - 0.04) * 14.0);
+          col += uWarmGlow * band * 0.45;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const dome = new THREE.Mesh(domeGeo, domeMat);
+    envScene.add(dome);
+
+    // Subtle soft overcast cloud light cards for realistic metallic/wet highlights
+    const cardMat = new THREE.MeshBasicMaterial({ color: '#9ec5e6' });
+    const cardGeo = new THREE.PlaneGeometry(14, 6);
+    const card1 = new THREE.Mesh(cardGeo, cardMat);
+    card1.position.set(10, 12, -10);
+    card1.lookAt(0, 0, 0);
+    envScene.add(card1);
+
+    const amberMat = new THREE.MeshBasicMaterial({ color: '#68a6cc' });
+    const card2 = new THREE.Mesh(new THREE.PlaneGeometry(14, 4), amberMat);
+    card2.position.set(-14, 4, 6);
+    card2.lookAt(0, 0, 0);
+    envScene.add(card2);
+
+    const rt = pmrem.fromScene(envScene, 0.06);
+    scene.environment = rt.texture;
+    scene.environmentIntensity = 0.72;
+    return () => {
+      scene.environment = null;
+      rt.dispose();
+      domeGeo.dispose();
+      domeMat.dispose();
+      cardGeo.dispose();
+      cardMat.dispose();
+      amberMat.dispose();
+      pmrem.dispose();
+    };
+  }, [gl, scene]);
+  return null;
+}
+
+function MonsoonSkyDome() {
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          uTop: { value: new THREE.Color('#091421') },
+          uMid: { value: new THREE.Color('#1a334a') },
+          uHorizon: { value: new THREE.Color('#2c4b63') },
+        },
+        vertexShader: `
+          varying vec3 vPos;
+          void main() {
+            vPos = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTop, uMid, uHorizon;
+          varying vec3 vPos;
+          void main() {
+            float h = clamp(vPos.y, 0.0, 1.0);
+            vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+            col = mix(col, uTop, smoothstep(0.28, 0.85, h));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    [],
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
+  return (
+    <mesh material={mat}>
+      <sphereGeometry args={[210, 24, 16]} />
+    </mesh>
+  );
 }
 
 function ChaseCamera({
@@ -105,7 +210,7 @@ function ChaseCamera({
   return null;
 }
 
-function SceneContents(props: Omit<GameSceneProps, 'quality'>) {
+function SceneContents(props: Omit<GameSceneProps, 'quality'> & { shadowMapSize: number }) {
   const textures = useMemo(() => createWorldTextures(), []);
   useEffect(() => () => textures.dispose(), [textures]);
 
@@ -113,24 +218,26 @@ function SceneContents(props: Omit<GameSceneProps, 'quality'>) {
 
   return (
     <>
-      <color attach="background" args={['#132638']} />
-      <fog attach="fog" args={['#132638', 42, 155]} />
+      <color attach="background" args={['#112233']} />
+      <fog attach="fog" args={['#193044', 44, 155]} />
+      <MonsoonSkyDome />
+      <MonsoonEnvironment />
 
-      {/* Grounded monsoon-dusk lighting with strong readability */}
-      <hemisphereLight args={['#bae6fd', '#243445', 1.35]} />
+      <hemisphereLight args={['#a8d5f2', '#263545', 1.5]} />
       <directionalLight
         position={[38, 52, -26]}
-        intensity={1.75}
-        color="#f0f9ff"
+        intensity={2.05}
+        color="#e6f3ff"
         castShadow
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
-        shadow-camera-left={-65}
-        shadow-camera-right={65}
-        shadow-camera-top={65}
-        shadow-camera-bottom={-65}
+        shadow-mapSize-width={props.shadowMapSize}
+        shadow-mapSize-height={props.shadowMapSize}
+        shadow-camera-left={-72}
+        shadow-camera-right={72}
+        shadow-camera-top={72}
+        shadow-camera-bottom={-72}
+        shadow-bias={-0.0004}
       />
-      <directionalLight position={[-42, 22, 34]} intensity={0.65} color="#7dd3fc" />
+      <directionalLight position={[-42, 22, 34]} intensity={0.9} color="#7dd3fc" />
 
       <ChaseCamera
         target={selfPlayer}
@@ -161,6 +268,7 @@ function SceneContents(props: Omit<GameSceneProps, 'quality'>) {
 
 export function GameScene(props: GameSceneProps) {
   const shadows = props.quality !== 'low';
+  const shadowMapSize = props.quality === 'high' ? 2048 : 1024;
   const dpr: [number, number] = props.quality === 'low' ? [1, 1] : props.quality === 'high' ? [1, 1.75] : [1, 1.35];
 
   return (
@@ -168,7 +276,12 @@ export function GameScene(props: GameSceneProps) {
       shadows={shadows}
       dpr={dpr}
       camera={{ fov: 62, near: 0.2, far: 260, position: [29, 4.5, -24] }}
-      gl={{ antialias: props.quality !== 'low', powerPreference: 'high-performance' }}
+      gl={{
+        antialias: props.quality !== 'low',
+        powerPreference: 'high-performance',
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1.18,
+      }}
     >
       <SceneContents
         snapshot={props.snapshot}
@@ -179,6 +292,7 @@ export function GameScene(props: GameSceneProps) {
         cameraMode={props.cameraMode}
         rainEnabled={props.rainEnabled}
         onAssetStatus={props.onAssetStatus}
+        shadowMapSize={shadowMapSize}
       />
     </Canvas>
   );

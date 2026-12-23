@@ -33,6 +33,7 @@ coverage/
 v2/node_modules/
 v2/dist/
 v2/.local-assets/
+*.blend1
 
 # OS & editor files
 .DS_Store

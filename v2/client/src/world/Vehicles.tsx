@@ -1,45 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { VehicleEntity } from '@v2shared/types';
-
-function useNormalizedGlb(url: string, targetMaxSpan: number): THREE.Group | null {
-  const [group, setGroup] = useState<THREE.Group | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const loader = new GLTFLoader();
-    void loader.loadAsync(url).then((gltf) => {
-      if (!alive) return;
-      const root = gltf.scene;
-      const box = new THREE.Box3().setFromObject(root);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
-      const maxSpan = Math.max(size.x, size.z, 0.01);
-      const scale = targetMaxSpan / maxSpan;
-      root.scale.setScalar(scale);
-      root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      root.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) {
-          o.castShadow = true;
-          o.receiveShadow = true;
-        }
-      });
-      setGroup(root);
-    }).catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [url, targetMaxSpan]);
-  return group;
-}
+import { fitCloneToGround, useGlbTemplate } from './useGlb';
 
 export function RescueBoat({ boat }: { boat: VehicleEntity }) {
   const hullRef = useRef<THREE.Group | null>(null);
   const wakeRef = useRef<THREE.Mesh | null>(null);
-  const glb = useNormalizedGlb('/assets/models/rescue_boat.glb', 4.8);
+  const boatTpl = useGlbTemplate('/assets/models/rescue_boat.glb');
+  const meeraTpl = useGlbTemplate('/assets/models/civilian_meera.glb');
+
+  const boatObj = useMemo(() => (boatTpl ? fitCloneToGround(boatTpl, { targetMaxSpan: 4.9 }) : null), [boatTpl]);
+  const meeraObj = useMemo(() => (meeraTpl ? fitCloneToGround(meeraTpl, { targetHeight: 1.5 }) : null), [meeraTpl]);
 
   useFrame((state, delta) => {
     const t = state.clock.getElapsedTime();
@@ -63,18 +35,11 @@ export function RescueBoat({ boat }: { boat: VehicleEntity }) {
 
   return (
     <group ref={hullRef} position={[boat.x, boat.y, boat.z]} rotation={[0, boat.yaw, 0]}>
-      {glb && <primitive object={glb} />}
-      <pointLight position={[0, 1.75, 1.8]} intensity={9} distance={16} color="#e0f2fe" />
-      {boat.hasCivilian && (
-        <group position={[0.35, 0.52, 0.7]}>
-          <mesh position={[0, 0.38, 0]}>
-            <capsuleGeometry args={[0.18, 0.38, 6, 10]} />
-            <meshStandardMaterial color="#a78bfa" roughness={0.75} />
-          </mesh>
-          <mesh position={[0, 0.82, 0]}>
-            <sphereGeometry args={[0.15, 12, 12]} />
-            <meshStandardMaterial color="#c08b6a" roughness={0.65} />
-          </mesh>
+      {boatObj && <primitive object={boatObj} />}
+      <pointLight position={[0, 1.8, 1.8]} intensity={10} distance={18} color="#e0f2fe" />
+      {boat.hasCivilian && meeraObj && (
+        <group position={[0.3, 0.12, 0.72]}>
+          <primitive object={meeraObj} />
         </group>
       )}
       <mesh ref={wakeRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, -3.2]}>
@@ -87,7 +52,8 @@ export function RescueBoat({ boat }: { boat: VehicleEntity }) {
 
 export function UtilityTruck({ truck }: { truck: VehicleEntity }) {
   const rootRef = useRef<THREE.Group | null>(null);
-  const glb = useNormalizedGlb('/assets/models/utility_truck.glb', 5.4);
+  const truckTpl = useGlbTemplate('/assets/models/utility_truck.glb');
+  const truckObj = useMemo(() => (truckTpl ? fitCloneToGround(truckTpl, { targetMaxSpan: 5.5 }) : null), [truckTpl]);
 
   useFrame((_, delta) => {
     if (!rootRef.current) return;
@@ -102,8 +68,8 @@ export function UtilityTruck({ truck }: { truck: VehicleEntity }) {
 
   return (
     <group ref={rootRef} position={[truck.x, truck.y, truck.z]} rotation={[0, truck.yaw, 0]}>
-      {glb && <primitive object={glb} />}
-      <pointLight position={[0, 1.3, 3.2]} intensity={14} distance={22} color="#fef3c7" />
+      {truckObj && <primitive object={truckObj} />}
+      <pointLight position={[0, 1.3, 3.2]} intensity={8} distance={18} decay={1.8} color="#fef3c7" />
     </group>
   );
 }

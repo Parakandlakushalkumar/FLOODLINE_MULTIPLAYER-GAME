@@ -50,9 +50,15 @@ async function waitForUrl(url, tries = 45) {
     const pageB = await ctxB.newPage();
 
     const errors = [];
+    const glbResponses = [];
     pageA.on('pageerror', (e) => errors.push(`pageA: ${e.message}`));
     pageA.on('console', (m) => {
       if (m.type() === 'error') errors.push(`consoleA: ${m.text()}`);
+    });
+    pageA.on('response', (res) => {
+      if (res.url().includes('.glb')) {
+        glbResponses.push({ url: res.url().split('/').pop(), status: res.status() });
+      }
     });
 
     await pageA.goto('http://127.0.0.1:5174/');
@@ -73,8 +79,8 @@ async function waitForUrl(url, tries = 45) {
     await pageA.getByRole('button', { name: /Start Operations/i }).click();
     await pageA.waitForSelector('text=Mission 1');
 
-    // Allow responder.glb + Blender world GLBs to finish streaming & render
-    await new Promise((r) => setTimeout(r, 5500));
+    // Allow all 17 Blender GLBs + PMREM reflections to finish streaming & render
+    await new Promise((r) => setTimeout(r, 6500));
 
     // Walk forward in pageA with W so character enters motion pose
     await pageA.keyboard.down('w');
@@ -90,6 +96,42 @@ async function waitForUrl(url, tries = 45) {
     await new Promise((r) => setTimeout(r, 1800));
     await pageA.screenshot({ path: path.join(outDir, '06-v2-overhead.png'), timeout: 30000 });
 
+    // Switch back to Chase & walk south-west toward Pump Station & Flooded Canal Road
+    await pageA.getByRole('button', { name: /Cam: Overhead/i }).click();
+    await pageA.keyboard.down('Shift');
+    await pageA.keyboard.down('w');
+    await pageA.keyboard.down('s');
+    await pageA.keyboard.up('s');
+    await new Promise((r) => setTimeout(r, 1600));
+    await pageA.keyboard.down('a');
+    await new Promise((r) => setTimeout(r, 2200));
+    await pageA.keyboard.up('a');
+    await pageA.keyboard.up('w');
+    await pageA.keyboard.up('Shift');
+    await new Promise((r) => setTimeout(r, 1200));
+    await pageA.screenshot({ path: path.join(outDir, '07-v2-pump-and-flood.png'), timeout: 30000 });
+
+    // Mobile 390x844 viewport screenshot joining as a 3rd responder (coordinator)
+    // Close pageB first so SwiftShader renders fast without running 3 WebGL contexts at once
+    await pageB.close();
+    await ctxB.close();
+
+    const ctxM = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const pageM = await ctxM.newPage();
+    pageM.on('pageerror', (e) => errors.push(`pageM: ${e.message}`));
+    await pageM.goto('http://127.0.0.1:5174/');
+    await pageM.getByRole('button', { name: 'Join Room' }).click();
+    await pageM.locator('input').nth(0).fill('Kavi');
+    await pageM.locator('input').nth(1).fill(code);
+    await pageM.locator('select').selectOption('coordinator');
+    await pageM.getByRole('button', { name: 'Join Squad' }).click();
+    await pageM.waitForSelector('text=Mission 1');
+    // Wait until responder GLB finishes loading so screenshot shows real rigged character
+    await new Promise((r) => setTimeout(r, 9500));
+    await pageM.screenshot({ path: path.join(outDir, '08-v2-mobile-touch.png'), timeout: 45000 });
+
+    const uniqueGlbs = Array.from(new Map(glbResponses.map((g) => [g.url, g.status])).entries()).sort();
+    console.log('GLB_STATUSES:', JSON.stringify(uniqueGlbs));
     console.log('GLB_ERRORS:', errors.length, errors.slice(0, 5));
     await browser.close();
     cleanup();

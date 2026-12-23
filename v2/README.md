@@ -1,12 +1,12 @@
 # FLOODLINE V2 — Neralu: Rescue Operations
 
-Third-person cooperative 3D flood-response vertical slice developed on branch **`v2`** inside `v2/` while keeping V1 (`main` commit `bb14ae6` and `https://floodline-delta-dispatch.netlify.app`) completely untouched.
+Third-person cooperative 3D flood-response action game developed on branch **`v2`** inside `v2/` while keeping V1 (`main` commit `bb14ae6` and `https://floodline-delta-dispatch.netlify.app`) completely untouched.
 
 > **Simulation Disclaimer:** Fictional neighborhood and learning simulation only — not an emergency response tool, weather forecast, or evacuation guide.
 
 ---
 
-## Run Locally (Two Terminal Ports Proxied Together)
+## Run Locally
 
 ```bash
 cd v2
@@ -16,7 +16,7 @@ npm run dev
 
 - **Frontend (Vite):** `http://127.0.0.1:5174`
 - **Authoritative 20Hz WebSocket Server:** `ws://127.0.0.1:4100/ws` (proxied automatically via `/ws` by Vite)
-- Open `http://127.0.0.1:5174` in **two windows** (normal + incognito), create a room, copy the 6-char room code, join from the second window, and click **Start Operations**.
+- Open `http://127.0.0.1:5174` in **two browser windows** (or a desktop + mobile on the same LAN), create a room, copy the 6-char room code, join from the second window, and click **Start Operations**.
 
 ## Controls
 
@@ -30,15 +30,35 @@ npm run dev
 | Drop / Load Crate | `Q` | — |
 
 ## Active Missions (Vertical Slice)
-1. **Open the Canal Road** — Walk to the **Pump Station**, hold `E` to drain the flooded street smoothly over ~2s so the Utility Truck can pass.
+1. **Open the Canal Road** — Walk to the **Pump Station**, hold `E` to drain the flooded street smoothly (~2s) so the Utility Truck can pass.
 2. **Supply Run** — Pick up **2 supply crates** at East Depot, load onto the **Utility Truck** (or carry directly), optionally repair the **Breaker Cabinet** to relight the shelter, and deliver to the **Community Shelter**.
-3. **Reach the Community** — Board the **Rescue Boat** (`F`) at the Canal Dock, pilot south to the **Civilian Pickup Dock**, assist **Meera** aboard (`E`), return to the **Shelter Dock**, and complete safe handoff.
+3. **Reach the Community** — Board the **Rescue Boat** (`F`) at the Canal Dock, pilot south down the West Canal to the **Civilian Pickup Dock**, assist **Meera** aboard (`E`), return to the **Shelter Dock**, and complete safe handoff.
 
-## Character & Blender Pipeline
-- Click **Load Mixamo FBX** in the top-right HUD during local dev to stream the supplied Mixamo-rigged `character.fbx` + 6 animation clips (`Walking`, `Running`, `carrying Walking`, `Kneeling Down`, `Sitting`) from `../3d-model-character/` via the dev-only middleware.
-- Because `character.fbx` is `112.1 MB` (over GitHub's 100 MB limit), it is gitignored. Once **Blender 4.x** is installed, run:
-  ```bash
-  blender --background --python v2/tools/blender/optimize_character.py -- --source-dir "3d-model-character" --out-dir "v2/client/public/assets/characters" --max-tex 1024
-  blender --background --python v2/tools/blender/build_neralu_sector.py -- --out-dir "v2/client/public/assets/world"
-  ```
-- See `docs/GATE_A_PLAN.md` and `docs/ASSET_MANIFEST.md` for V1→V2 migration details and Blender/MCP inspection results.
+## Blender 5.3.1 + RTX 3050 Asset Pipeline
+All **18 GLB files** (13 realistic world/vehicle/prop/civilian models + 4 distinct role-trimmed Mixamo responder rigs + base `responder.glb`) are authored and optimized in **Blender `5.3.1`** with **NVIDIA GeForce RTX 3050 Laptop GPU (`OPTIX`)** enabled:
+
+```powershell
+# Rebuild the 13 world, building, vehicle, prop & civilian GLBs (+ .blend sources)
+D:\blender\blender.exe --background --python v2/tools/blender/build_realistic_props_and_world.py -- --out-dir "v2/client/public/assets/models"
+
+# Optimize raw Mixamo FBX + 6 animation clips (raw 112 MB FBX is gitignored in 3d-model-character/)
+D:\blender\blender.exe --background --python v2/tools/blender/optimize_character.py -- --source-dir "3d-model-character" --out-dir "v2/client/public/assets/characters" --max-tex 1024
+
+# Build 4 role-specific responder GLB variants (surveyor, engineer, coordinator, liaison)
+D:\blender\blender.exe --background --python v2/tools/blender/build_role_variants.py -- --source-dir "v2/client/public/assets/characters"
+```
+
+See [ASSET_MANIFEST.md](docs/ASSET_MANIFEST.md) and [GATE_A_PLAN.md](docs/GATE_A_PLAN.md) for exact sizes, licenses, and Blender MCP details.
+
+## Verification Commands & Status
+
+```powershell
+cd v2
+npm run typecheck             # PASS
+npm run build:client          # PASS (dist/)
+npx tsx tests/smoke-slice.ts  # PASS (teamScore: 40, phase: finished)
+node tests/e2e-missions.cjs   # PASS (bad room, 4-player cap, rejoin, 20Hz sync, mobile 390x844 layout)
+node tests/capture-screenshots.cjs  # PASS (16 GLBs HTTP 200, 0 console/page errors)
+```
+
+> **Pending owner checks before public V2 release:** Physical two-device LAN/mobile test, approval to push branch `v2` to GitHub, and choosing a persistent WebSocket host (e.g., Render/Fly) since Netlify Functions do not host 20Hz WebSockets.

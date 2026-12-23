@@ -17,18 +17,20 @@ interface GlbResponderBundle {
   clips: Record<string, THREE.AnimationClip>;
 }
 
-let cachedGlbPromise: Promise<GlbResponderBundle | null> | null = null;
+const bundleCache = new Map<string, Promise<GlbResponderBundle | null>>();
 
-function loadResponderGlb(onStatus?: (msg: string) => void): Promise<GlbResponderBundle | null> {
-  if (cachedGlbPromise) return cachedGlbPromise;
-  cachedGlbPromise = (async () => {
+function loadRoleResponder(role: RoleId, onStatus?: (msg: string) => void): Promise<GlbResponderBundle | null> {
+  const url = `/assets/characters/responder_${role}.glb`;
+  const existing = bundleCache.get(url);
+  if (existing) return existing;
+
+  const promise = (async () => {
     const loader = new GLTFLoader();
     try {
-      onStatus?.('Loading optimized responder.glb (2.76 MB)…');
-      const gltf = await loader.loadAsync('/assets/characters/responder.glb');
+      onStatus?.(`Loading ${ROLE_META[role].name} rig…`);
+      const gltf = await loader.loadAsync(url).catch(() => loader.loadAsync('/assets/characters/responder.glb'));
       const root = gltf.scene;
 
-      // Ensure feet sit flush on y=0 and meshes cast crisp shadows
       const box = new THREE.Box3().setFromObject(root);
       const size = new THREE.Vector3();
       box.getSize(size);
@@ -46,24 +48,22 @@ function loadResponderGlb(onStatus?: (msg: string) => void): Promise<GlbResponde
 
       const clips: Record<string, THREE.AnimationClip> = {};
       for (const clip of gltf.animations) {
-        // Strip root-bone position tracks so server velocity drives motion cleanly
-        // without sinking Hips underground or skating outside the role ring.
         const filteredTracks = clip.tracks.filter((tr) => {
           const lower = tr.name.toLowerCase();
           return !(lower.includes('hips') && lower.endsWith('.position'));
         });
-        const cleanClip = new THREE.AnimationClip(clip.name, clip.duration, filteredTracks);
-        clips[clip.name.toLowerCase()] = cleanClip;
+        clips[clip.name.toLowerCase()] = new THREE.AnimationClip(clip.name, clip.duration, filteredTracks);
       }
       onStatus?.('');
       return { scene: root, clips };
     } catch {
       onStatus?.('');
-      cachedGlbPromise = null;
+      bundleCache.delete(url);
       return null;
     }
   })();
-  return cachedGlbPromise;
+  bundleCache.set(url, promise);
+  return promise;
 }
 
 function NameplateSprite({ nickname, role, carrying }: { nickname: string; role: RoleId; carrying: boolean }) {
@@ -103,8 +103,8 @@ function NameplateSprite({ nickname, role, carrying }: { nickname: string; role:
   useEffect(() => () => texture.dispose(), [texture]);
 
   return (
-    <sprite position={[0, 2.22, 0]} scale={[1.75, 0.44, 1]}>
-      <spriteMaterial map={texture} transparent depthTest={false} />
+    <sprite position={[0, 2.15, 0]} scale={[1.28, 0.32, 1]}>
+      <spriteMaterial map={texture} transparent depthTest={true} />
     </sprite>
   );
 }
@@ -128,10 +128,27 @@ function GlbRiggedCharacter({
   const activeKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const initialKey =
+      player.locomotion === 'driving' || player.locomotion === 'seated'
+        ? 'sit'
+        : player.locomotion === 'interact'
+          ? 'kneel'
+          : player.locomotion === 'carry_idle' || player.locomotion === 'carry_walk'
+            ? 'carrywalk'
+            : 'walk';
+    const act = actions[initialKey] ?? actions.walk;
+    if (act) {
+      act.reset().setEffectiveWeight(1).setEffectiveTimeScale(player.locomotion === 'idle' ? 0.0 : 1.0).play();
+      act.time = initialKey === 'walk' ? 0.0 : 0.0;
+      activeKeyRef.current = initialKey;
+      mixer.update(0.016);
+    }
     return () => {
       mixer.stopAllAction();
     };
-  }, [mixer]);
+    // Initialize once per mounted skeleton clone to avoid T-pose frame flashes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mixer, actions]);
 
   useFrame((_, delta) => {
     let desired = 'walk';
@@ -140,7 +157,7 @@ function GlbRiggedCharacter({
     switch (player.locomotion) {
       case 'idle':
         desired = 'walk';
-        timeScale = 0.04;
+        timeScale = 0.02;
         break;
       case 'walk':
         desired = 'walk';
@@ -193,25 +210,9 @@ function GlbRiggedCharacter({
   return (
     <group>
       <primitive object={cloned} />
-      {/* Subtle grounded role ring beneath boots for instant team readability */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.035, 0]}>
         <ringGeometry args={[0.42, 0.52, 24]} />
-        <meshBasicMaterial color={roleColor} transparent opacity={0.78} side={THREE.DoubleSide} />
-      </mesh>
-    </group>
-  );
-}
-
-/**
- * Lightweight fallback only while responder.glb streams in (~2.76 MB).
- */
-function LoadingStandIn({ role }: { role: RoleId }) {
-  const accent = ROLE_META[role].color;
-  return (
-    <group>
-      <mesh position={[0, 0.9, 0]} castShadow>
-        <capsuleGeometry args={[0.24, 1.05, 6, 12]} />
-        <meshStandardMaterial color={accent} roughness={0.6} transparent opacity={0.75} />
+        <meshBasicMaterial color={roleColor} transparent opacity={0.82} side={THREE.DoubleSide} />
       </mesh>
     </group>
   );
@@ -223,13 +224,13 @@ export function ResponderRig({ player, isSelf, onAssetStatus }: ResponderRigProp
 
   useEffect(() => {
     let alive = true;
-    void loadResponderGlb(onAssetStatus).then((loaded) => {
+    void loadRoleResponder(player.role, onAssetStatus).then((loaded) => {
       if (alive && loaded) setBundle(loaded);
     });
     return () => {
       alive = false;
     };
-  }, [onAssetStatus]);
+  }, [player.role, onAssetStatus]);
 
   useFrame((_, delta) => {
     if (!groupRef.current) return;
@@ -247,7 +248,10 @@ export function ResponderRig({ player, isSelf, onAssetStatus }: ResponderRigProp
       {bundle ? (
         <GlbRiggedCharacter bundle={bundle} player={player} />
       ) : (
-        <LoadingStandIn role={player.role} />
+        <mesh position={[0, 0.9, 0]} castShadow>
+          <capsuleGeometry args={[0.24, 1.05, 6, 12]} />
+          <meshStandardMaterial color={ROLE_META[player.role].color} roughness={0.6} transparent opacity={0.7} />
+        </mesh>
       )}
       {!isSelf && (
         <NameplateSprite

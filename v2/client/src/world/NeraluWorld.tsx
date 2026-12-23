@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   ANCHORS,
   BRIDGE_ZONE,
@@ -10,122 +9,64 @@ import {
   type BuildingCollider,
 } from '@v2shared/constants';
 import type { WorldTextures } from './textures';
+import { fitCloneToGround, useGlbTemplate } from './useGlb';
 
-function useGlbTemplate(url: string): THREE.Group | null {
-  const [template, setTemplate] = useState<THREE.Group | null>(null);
-  useEffect(() => {
-    let alive = true;
-    new GLTFLoader().loadAsync(url).then((gltf) => {
-      if (!alive) return;
-      const root = gltf.scene;
-      root.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) {
-          o.castShadow = true;
-          o.receiveShadow = true;
-        }
-      });
-      setTemplate(root);
-    }).catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [url]);
-  return template;
-}
-
-function BlenderBuildingInstance({
+function GlbBuilding({
   b,
-  houseTemplate,
-  aptTemplate,
+  templates,
 }: {
   b: BuildingCollider;
-  houseTemplate: THREE.Group | null;
-  aptTemplate: THREE.Group | null;
+  templates: {
+    house: THREE.Group | null;
+    apt: THREE.Group | null;
+    depot: THREE.Group | null;
+    shelter: THREE.Group | null;
+  };
 }) {
-  const source = b.floors >= 3 || b.style === 'depot' || b.style === 'shelter' ? aptTemplate : houseTemplate;
-  const cloned = useMemo(() => {
-    if (!source) return null;
-    const obj = source.clone(true);
-    const box = new THREE.Box3().setFromObject(obj);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
-    const sx = b.w / Math.max(0.1, size.x);
-    const sy = b.h / Math.max(0.1, size.y);
-    const sz = b.d / Math.max(0.1, size.z);
-    obj.scale.set(sx, sy, sz);
-    obj.position.set(-center.x * sx, -box.min.y * sy, -center.z * sz);
-    return obj;
-  }, [source, b.w, b.h, b.d]);
+  const source =
+    b.style === 'depot'
+      ? templates.depot
+      : b.style === 'shelter'
+        ? templates.shelter
+        : b.floors >= 3
+          ? templates.apt
+          : templates.house;
 
-  return (
-    <group position={[b.x, 0, b.z]}>
-      {cloned ? (
-        <primitive object={cloned} />
-      ) : (
-        <mesh position={[0, b.h / 2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[b.w, b.h, b.d]} />
-          <meshStandardMaterial color="#475569" roughness={0.85} />
-        </mesh>
-      )}
-    </group>
+  const fitted = useMemo(
+    () => (source ? fitCloneToGround(source, { stretch: [b.w, b.h, b.d] }) : null),
+    [source, b.w, b.h, b.d],
   );
+
+  return <group position={[b.x, 0, b.z]}>{fitted && <primitive object={fitted} />}</group>;
 }
 
-function CoastalTree({ x, z, variant }: { x: number; z: number; variant: number }) {
-  return (
-    <group position={[x, 0, z]}>
-      {/* Slightly curved segmented trunk */}
-      <mesh position={[0, 1.35, 0]} rotation={[0.04 * (variant % 2 ? 1 : -1), 0, 0.05]} castShadow>
-        <cylinderGeometry args={[0.16, 0.28, 2.75, 8]} />
-        <meshStandardMaterial color="#4d3b2c" roughness={0.92} />
-      </mesh>
-      {/* Multi-cluster layered coastal canopy (no lollipop spheres!) */}
-      <group position={[0.12, 3.1, 0]}>
-        <mesh position={[0, 0.5, 0]} castShadow>
-          <icosahedronGeometry args={[1.15, 0]} />
-          <meshStandardMaterial color="#1f4f42" roughness={0.86} />
-        </mesh>
-        <mesh position={[-0.75, 0.15, 0.45]} castShadow>
-          <icosahedronGeometry args={[0.82, 0]} />
-          <meshStandardMaterial color="#245d4a" roughness={0.88} />
-        </mesh>
-        <mesh position={[0.72, 0.18, -0.35]} castShadow>
-          <icosahedronGeometry args={[0.78, 0]} />
-          <meshStandardMaterial color="#1b463b" roughness={0.88} />
-        </mesh>
-        <mesh position={[0.15, 0.2, 0.85]} castShadow>
-          <icosahedronGeometry args={[0.7, 0]} />
-          <meshStandardMaterial color="#28634d" roughness={0.86} />
-        </mesh>
-      </group>
-    </group>
+function GlbProp({
+  template,
+  x,
+  z,
+  rotY = 0,
+  targetHeight,
+}: {
+  template: THREE.Group | null;
+  x: number;
+  z: number;
+  rotY?: number;
+  targetHeight?: number;
+}) {
+  const fitted = useMemo(
+    () => (template ? fitCloneToGround(template, targetHeight ? { targetHeight } : undefined) : null),
+    [template, targetHeight],
   );
-}
-
-function StreetLamp({ x, z }: { x: number; z: number }) {
   return (
-    <group position={[x, 0, z]}>
-      <mesh position={[0, 2.6, 0]} castShadow>
-        <cylinderGeometry args={[0.065, 0.095, 5.2, 8]} />
-        <meshStandardMaterial color="#334155" metalness={0.62} roughness={0.38} />
-      </mesh>
-      <mesh position={[0, 5.25, 0.45]}>
-        <boxGeometry args={[0.28, 0.12, 0.95]} />
-        <meshStandardMaterial color="#475569" metalness={0.5} />
-      </mesh>
-      <mesh position={[0, 5.15, 0.78]}>
-        <boxGeometry args={[0.24, 0.08, 0.44]} />
-        <meshStandardMaterial color="#fef9c3" emissive="#fde68a" emissiveIntensity={2.0} />
-      </mesh>
+    <group position={[x, 0, z]} rotation={[0, rotY, 0]}>
+      {fitted && <primitive object={fitted} />}
     </group>
   );
 }
 
 function MonsoonRain({ enabled }: { enabled: boolean }) {
   const ref = useRef<THREE.Points | null>(null);
-  const count = 850;
+  const count = 900;
   const positions = useMemo(() => {
     const arr = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -155,7 +96,7 @@ function MonsoonRain({ enabled }: { enabled: boolean }) {
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
-      <pointsMaterial color="#bae6fd" size={0.13} transparent opacity={0.32} depthWrite={false} />
+      <pointsMaterial color="#bae6fd" size={0.12} transparent opacity={0.3} depthWrite={false} />
     </points>
   );
 }
@@ -169,8 +110,13 @@ export function NeraluWorld({
   floodRoadLevel: number;
   rainEnabled: boolean;
 }) {
-  const houseTemplate = useGlbTemplate('/assets/models/coastal_house.glb');
-  const aptTemplate = useGlbTemplate('/assets/models/coastal_apartment.glb');
+  const houseTpl = useGlbTemplate('/assets/models/coastal_house.glb');
+  const aptTpl = useGlbTemplate('/assets/models/coastal_apartment.glb');
+  const depotTpl = useGlbTemplate('/assets/models/depot_warehouse.glb');
+  const shelterTpl = useGlbTemplate('/assets/models/community_shelter.glb');
+  const lampTpl = useGlbTemplate('/assets/models/street_lamp.glb');
+  const treeTpl = useGlbTemplate('/assets/models/coastal_tree.glb');
+  const palmTpl = useGlbTemplate('/assets/models/coastal_palm.glb');
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -180,14 +126,17 @@ export function NeraluWorld({
     textures.waterNormalB.offset.y += dt * 0.1;
   });
 
-  const lamps: Array<[number, number]> = [
-    [16, -22], [28, -22], [16, -12], [16, 12], [28, 18], [40, 18],
-    [-16, -20], [-16, 12], [-22, 38], [12, 32],
+  const lamps: Array<[number, number, number]> = [
+    [15, -28, 0], [28, -22, 0], [16, -12, Math.PI], [16, 12, Math.PI],
+    [28, 18, 0], [40, 18, 0], [-16, -20, Math.PI], [-16, 12, Math.PI],
+    [-22, 38, Math.PI / 2], [12, 32, -Math.PI / 2],
   ];
 
-  const trees: Array<[number, number]> = [
-    [32, -16], [46, -24], [46, -14], [12, -32], [2, -38], [-8, -32],
-    [46, 26], [44, 38], [26, 46], [-18, 34], [-12, 52], [-64, -2], [-64, 30],
+  const trees: Array<[number, number, boolean, number]> = [
+    [32, -16, false, 0.4], [46, -24, true, 1.2], [46, -14, false, 2.1],
+    [12, -32, false, 0.8], [2, -38, true, 1.9], [-8, -32, false, 2.7],
+    [46, 26, true, 0.3], [44, 38, false, 1.5], [26, 46, true, 2.4],
+    [-18, 34, true, 0.9], [-12, 52, false, 1.1], [-64, -2, true, 2.0], [-64, 30, false, 0.6],
   ];
 
   const bridgeW = BRIDGE_ZONE.maxX - BRIDGE_ZONE.minX;
@@ -197,7 +146,7 @@ export function NeraluWorld({
 
   return (
     <group>
-      {/* Distant 300x300m coastal ground */}
+      {/* Distant 300x300m coastal horizon ground */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.55, 0]} receiveShadow>
         <planeGeometry args={[300, 300]} />
         <meshStandardMaterial color="#182836" roughness={0.94} />
@@ -209,36 +158,55 @@ export function NeraluWorld({
         <meshStandardMaterial
           map={textures.asphaltMap}
           roughnessMap={textures.asphaltRoughness}
-          roughness={0.68}
-          metalness={0.14}
+          roughness={0.86}
+          metalness={0.05}
         />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-63, 0, 0]} receiveShadow>
         <planeGeometry args={[16, 134]} />
-        <meshStandardMaterial map={textures.asphaltMap} roughness={0.78} />
+        <meshStandardMaterial map={textures.asphaltMap} roughness={0.88} metalness={0.04} />
       </mesh>
 
-      {/* Road markings & crosswalk */}
-      {[-36, -20, -4, 12, 28, 44].map((x) => (
+      {/* Raised concrete canal seawall & curbs */}
+      <mesh position={[-21.8, 0.08, -22]} receiveShadow castShadow>
+        <boxGeometry args={[0.9, 0.28, 42]} />
+        <meshStandardMaterial color="#3c4652" roughness={0.9} />
+      </mesh>
+      <mesh position={[-21.8, 0.08, 44]} receiveShadow castShadow>
+        <boxGeometry args={[0.9, 0.28, 22]} />
+        <meshStandardMaterial color="#3c4652" roughness={0.9} />
+      </mesh>
+      {/* East Depot & Community Shelter concrete aprons */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[38, 0.015, -39]} receiveShadow>
+        <planeGeometry args={[22, 16]} />
+        <meshStandardMaterial color="#333e4a" roughness={0.92} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[33, 0.015, 28]} receiveShadow>
+        <planeGeometry args={[24, 18]} />
+        <meshStandardMaterial color="#333e4a" roughness={0.92} />
+      </mesh>
+
+      {/* Road lane markings & crosswalk */}
+      {[-36, -20, -4, 24, 38, 48].map((x) => (
         <mesh key={`lane-${x}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.025, -26]}>
           <planeGeometry args={[3.4, 0.25]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.6} transparent opacity={0.7} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.68} transparent opacity={0.7} />
         </mesh>
       ))}
       {[-28, -26.8, -25.6, -24.4, -23.2].map((z) => (
         <mesh key={`cw-${z}`} rotation={[-Math.PI / 2, 0, 0]} position={[14, 0.03, z]}>
           <planeGeometry args={[2.2, 0.52]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.65} transparent opacity={0.75} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.7} transparent opacity={0.76} />
         </mesh>
       ))}
 
-      {/* West Canal & Shelter Slipway */}
+      {/* West Canal & Shelter Slipway Water */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-39, -0.35, 0]} receiveShadow>
         <planeGeometry args={[34, 132]} />
         <meshStandardMaterial
-          color="#0e5063"
+          color="#0c5f78"
           normalMap={textures.waterNormalA}
-          normalScale={new THREE.Vector2(0.55, 0.55)}
+          normalScale={new THREE.Vector2(0.52, 0.52)}
           roughness={0.2}
           metalness={0.42}
         />
@@ -246,9 +214,9 @@ export function NeraluWorld({
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-8, -0.35, 28]} receiveShadow>
         <planeGeometry args={[34, 12.2]} />
         <meshStandardMaterial
-          color="#0e5063"
+          color="#0c5f78"
           normalMap={textures.waterNormalB}
-          normalScale={new THREE.Vector2(0.5, 0.5)}
+          normalScale={new THREE.Vector2(0.48, 0.48)}
           roughness={0.2}
           metalness={0.4}
         />
@@ -284,7 +252,7 @@ export function NeraluWorld({
         ))}
       </group>
 
-      {/* Authoritative Flooded Canal Road Water Plane */}
+      {/* Authoritative Flooded Canal Road Water */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[
@@ -299,26 +267,43 @@ export function NeraluWorld({
           color="#166073"
           normalMap={textures.waterNormalA}
           normalScale={new THREE.Vector2(0.45, 0.45)}
-          roughness={0.18}
-          metalness={0.35}
+          roughness={0.14}
+          metalness={0.45}
           transparent
           opacity={Math.min(0.84, 0.25 + floodRoadLevel * 0.9)}
         />
       </mesh>
 
-      {/* Blender-authored GLB Modular Buildings */}
+      {/* ALL Blender GLB Buildings (Depot Warehouse, Shelter, Houses, Apartments) */}
       {BUILDINGS.map((b) => (
-        <BlenderBuildingInstance key={b.id} b={b} houseTemplate={houseTemplate} aptTemplate={aptTemplate} />
+        <GlbBuilding
+          key={b.id}
+          b={b}
+          templates={{ house: houseTpl, apt: aptTpl, depot: depotTpl, shelter: shelterTpl }}
+        />
       ))}
 
-      {lamps.map(([x, z], i) => (
-        <StreetLamp key={i} x={x} z={z} />
-      ))}
-      {trees.map(([x, z], i) => (
-        <CoastalTree key={i} x={x} z={z} variant={i} />
+      {/* Blender Street Lamps + warm evening glow pools */}
+      {lamps.map(([x, z, ry], i) => (
+        <group key={`lamp-${i}`}>
+          <GlbProp template={lampTpl} x={x} z={z} rotY={ry} targetHeight={5.6} />
+          {i < 6 && <pointLight position={[x, 4.9, z]} intensity={6.2} distance={16} decay={1.8} color="#fbbf24" />}
+        </group>
       ))}
 
-      {/* Traffic Cones */}
+      {/* Blender Coastal Trees & Palms */}
+      {trees.map(([x, z, isPalm, ry], i) => (
+        <GlbProp
+          key={`tree-${i}`}
+          template={isPalm ? palmTpl : treeTpl}
+          x={x}
+          z={z}
+          rotY={ry}
+          targetHeight={isPalm ? 7.6 : 5.6}
+        />
+      ))}
+
+      {/* Traffic Cones warning along the flooded Canal Road edge */}
       {[-10, -4, 2, 8].map((z) => (
         <group key={`cone-${z}`} position={[10.4, 0, z]}>
           <mesh position={[0, 0.35, 0]} castShadow>
@@ -332,7 +317,7 @@ export function NeraluWorld({
         </group>
       ))}
 
-      {/* Distant coastal skyline */}
+      {/* Distant coastal skyline silhouettes */}
       {[
         [-105, -75, 22, 34, 18], [-78, -95, 26, 24, 20], [-20, -108, 30, 42, 22],
         [40, -102, 28, 30, 20], [95, -80, 22, 38, 22], [108, 10, 20, 28, 32],

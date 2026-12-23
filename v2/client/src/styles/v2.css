@@ -258,22 +258,67 @@ button, input, select {
 }
 
 @media (pointer: coarse), (max-width: 760px) {
+  .v2-hud-tl {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+  }
+  .v2-hud-tl .v2-pill {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+  .v2-hud-tr {
+    top: auto;
+    bottom: 118px;
+    left: 8px;
+    right: auto;
+    justify-content: flex-start;
+    max-width: calc(100vw - 122px);
+    gap: 5px;
+  }
+  .v2-hud-tr .v2-pill,
+  .v2-hud-tr .v2-btn,
+  .v2-hud-tr .v2-select {
+    min-height: 30px;
+    padding: 4px 8px;
+    font-size: 0.7rem;
+  }
   .v2-controls-hint {
     display: none;
   }
   .v2-touch-pad {
     display: block;
+    width: 98px;
+    height: 98px;
+    bottom: 12px;
+    left: 12px;
+  }
+  .v2-touch-knob {
+    width: 40px;
+    height: 40px;
   }
   .v2-touch-actions {
     display: flex;
+    bottom: 12px;
+    right: 118px;
+    gap: 8px;
+  }
+  .v2-touch-actions .v2-btn {
+    min-width: 46px;
+    min-height: 46px;
+    padding: 0 12px;
+    font-size: 0.92rem;
   }
   .v2-minimap {
-    width: 96px;
-    height: 96px;
+    width: 92px;
+    height: 92px;
+    bottom: 12px;
+    right: 12px;
   }
   .v2-hud-tc {
     top: auto;
-    bottom: 156px;
+    bottom: 176px;
   }
 }
 
