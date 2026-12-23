@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: floodline-v2-ws
+    runtime: node
+    plan: free
+    rootDir: v2
+    buildCommand: npm install
+    startCommand: npm run start:server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

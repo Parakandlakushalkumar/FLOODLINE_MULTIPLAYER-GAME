@@ -21,8 +21,9 @@ export class GameWsClient {
       return Promise.resolve();
     }
     this.callbacks.onStatus('connecting');
+    const configured = (import.meta as unknown as { env?: { VITE_WS_URL?: string } }).env?.VITE_WS_URL;
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}/ws`;
+    const url = configured && configured.trim() ? configured.trim() : `${protocol}//${window.location.host}/ws`;
 
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url);

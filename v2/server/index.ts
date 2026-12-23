@@ -204,6 +204,6 @@ setInterval(() => {
   }
 }, 1000 / SNAPSHOT_HZ);
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[FLOODLINE V2 WS] Authoritative 20Hz server listening on ws://127.0.0.1:${PORT}/ws`);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[FLOODLINE V2 WS] Authoritative 20Hz server listening on ws://0.0.0.0:${PORT}/ws`);
 });
